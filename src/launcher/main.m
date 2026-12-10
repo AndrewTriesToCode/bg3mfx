@@ -21,7 +21,7 @@ static NSString *const LauncherBundleID = @"io.github.andrewtriestocode.bg3mfx";
 static NSString *const GameBundleID = @"com.larian.bg3";
 static NSString *const SteamBundleID = @"com.valvesoftware.steam";
 static NSString *const SteamAppID = @"1086940";
-// Baldur's Gate 3 4.1.1.7631656 (Steam), universal executable. The runtime's
+// The supported Steam build uses a universal executable. The runtime's
 // native hooks are specific to this build.
 static NSString *const SupportedSHA256 = @BG3MFX_SUPPORTED_SHA256;
 static NSString *const SupportedVersion = @BG3MFX_SUPPORTED_VERSION;
