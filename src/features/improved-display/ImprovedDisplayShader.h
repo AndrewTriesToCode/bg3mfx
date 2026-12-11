@@ -46,8 +46,12 @@ constant float rolloff = is_function_constant_defined(Rolloff) ? Rolloff : 0.0;
 // BG3's HDR LUT draws colors about 1.4x as saturated as its SDR LUT (in
 // CIELAB, colors within sRGB, fitted outside the game): its ZCAM viewing
 // conditions assume a bright HDR screen and it renders into P3 primaries.
-// Improved HDR scales the scene's chroma to SDR's.
-constant float HDRSaturation = 0.70;
+// Improved HDR scales the scene's chroma to SDR's. Vivid HDR (function
+// constant 2) keeps BG3's HDR saturation, as vanilla HDR shows it; in the SDR
+// composites the same constant is Vivid SDR (below).
+constant bool Vivid [[function_constant(2)]];
+constant bool vivid = is_function_constant_defined(Vivid) && Vivid;
+constant float HDRSaturation = vivid ? 1.0 : 0.70;
 static float3 pqToNits(float3 e) {
     float3 p = pow(abs(e), 1.0 / 78.84375);
     float3 n = max(p - 0.8359375, 0.0) / (18.8515625 - 18.6875 * p);
@@ -122,22 +126,35 @@ fragment float4 CombineUI_HDR(In in [[stage_in]], texture2d<float> Base [[textur
 fragment float4 CombineUINo_UI_HDR(In in [[stage_in]], texture2d<float> Base [[texture(0)]], constant Combine &combine [[buffer(0)]]) {
     return float4(output(sceneLinear(Base.read(uint2(in.position.xy)).rgb)), 1.0);
 }
+// Vivid SDR (function constant 2) scales the scene's chroma by 1 / 0.70, the
+// inverse of Improved HDR's scale, around its BT.709 luminance: BG3's HDR
+// saturation on its SDR image. The UI keeps its colors (partly covered pixels
+// in proportion to the scene's share). Colors pushed past BT.709 stay in the
+// BT.2020 drawable, so P3 screens show them; channels are held within 0 and
+// SDR white.
+constant float SDRVividSaturation = 1.0 / 0.70;
 // BG3's SDR output of an sRGB value (its gamma setting, as CombineUI applies
-// it), as linear BT.2020.
-static float4 sdrOutput(float3 encoded, float gamma) {
+// it), as linear BT.2020. `scene` is the scene's share of the value.
+static float4 sdrOutput(float3 encoded, float gamma, float scene) {
     const float3 c = pow(max(abs(saturate(encoded)), 0.0001), 1.0 / gamma);
-    return float4(BT709ToBT2020 * srgbDecode(c), 1.0);
+    float3 linear709 = srgbDecode(c);
+    if (vivid && scene > 0.0) {
+        const float luminance = dot(linear709, float3(0.2126, 0.7152, 0.0722));
+        linear709 = luminance + (1.0 + (SDRVividSaturation - 1.0) * scene) * (linear709 - luminance);
+        return float4(saturate(BT709ToBT2020 * linear709), 1.0);
+    }
+    return float4(BT709ToBT2020 * linear709, 1.0);
 }
 fragment float4 CombineUI(In in [[stage_in]], texture2d<float> Base [[texture(0)]], texture2d<float> Tex [[texture(1)]],
                           sampler LinearClampSampler [[sampler(0)]], constant Combine &combine [[buffer(0)]]) {
     float4 ui = Tex.sample(LinearClampSampler, in.texCoord);
-    if (ui.a == 1.0) return sdrOutput(ui.rgb, combine.SDRGamma);
+    if (ui.a == 1.0) return sdrOutput(ui.rgb, combine.SDRGamma, 0.0);
     float3 scene = Base.read(uint2(in.position.xy)).rgb;
-    if (ui.a < 0.001) return sdrOutput(scene, combine.SDRGamma);
-    return sdrOutput(ui.rgb + scene * (1.0 - ui.a), combine.SDRGamma);
+    if (ui.a < 0.001) return sdrOutput(scene, combine.SDRGamma, 1.0);
+    return sdrOutput(ui.rgb + scene * (1.0 - ui.a), combine.SDRGamma, 1.0 - ui.a);
 }
 fragment float4 CombineUI_NoUI(In in [[stage_in]], texture2d<float> Base [[texture(0)]], constant Combine &combine [[buffer(0)]]) {
-    return sdrOutput(Base.read(uint2(in.position.xy)).rgb, combine.SDRGamma);
+    return sdrOutput(Base.read(uint2(in.position.xy)).rgb, combine.SDRGamma, 1.0);
 }
 )METAL";
 // The headroom steps Improved HDR's highlight roll-off variants are built for.

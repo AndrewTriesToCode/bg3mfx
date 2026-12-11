@@ -38,6 +38,15 @@ MacBook Air screens behave the same way. They are also P3 panels.
 - **Improved HDR** is BG3's HDR image brought to SDR's middle: shadows and
   mid grey as in SDR, with deeper blacks and highlights up to the screen's
   current headroom, and SDR's saturation. It is meant for HDR screens.
+- **Vivid HDR** is Improved HDR with BG3's own HDR saturation, about 1.4x
+  SDR's (vanilla HDR's colors). Its brightness and tone scale are Improved
+  HDR's. BG3 grades HDR this saturated, but SDR is the color-accurate
+  reference, so Improved HDR is the default.
+- **Vivid SDR** is Improved SDR with the same saturation: the scene's
+  chroma scaled by 1 ÷ 0.70 around its BT.709 luminance, the inverse of
+  Improved HDR's scale. Colors pushed past BT.709 stay in the drawable, so a
+  P3 screen shows them; channels are held within 0 and SDR white. The UI
+  keeps its colors.
 
 Until you pick a mode, BG3 uses Improved HDR where the window's screen
 reports any potential headroom (Apple's XDR screens report 16; many other
@@ -70,7 +79,7 @@ With this feature, on any screen:
   shadows to about twice SDR's. Improved HDR keeps them at SDR's level
   (within 3% through mid grey) and spends the headroom on highlights. Its
   colors are scaled to SDR's saturation (1.01x in CIELAB for colors inside
-  sRGB, from 1.42x). Contrast now works around mid grey: it deepens shadows
+  sRGB, from 1.42x; Vivid HDR keeps BG3's 1.42x). Contrast now works around mid grey: it deepens shadows
   and brightens highlights without moving mid grey. Below a contrast of
   about 0.77, mid grey brightens instead, so BG3's tone scale does not shift
   hues. Paper white scales the
@@ -158,15 +167,16 @@ With this feature, on any screen:
     ([`ImprovedDisplayShader.h`](ImprovedDisplayShader.h), compiled once per
     device at runtime), and draws them to RGBA16Float.
   - A pipeline substitution builds variants of each HDR composite for every
-    combination of sRGB compression and highlight roll-off (at 14 headroom
-    steps from 1 to 16): 29 besides the base. It binds the one for the
-    screen and the tone scale.
+    combination of saturation (Improved or Vivid HDR), sRGB compression and
+    highlight roll-off (at 14 headroom steps from 1 to 16): 59 besides the
+    base. It binds the one for the mode, the screen and the tone scale. Each
+    SDR composite gets one variant, for Vivid SDR.
 
 The HDR composites:
 
 - decode BG3's PQ scene to nits / 100 (1.0 = SDR white);
 - scale its chroma around its BT.2020 luminance by 0.70, which matches BG3's
-  SDR LUT for colors inside sRGB;
+  SDR LUT for colors inside sRGB (1.0 in Vivid HDR, function constant 2);
 - when the tone scale needs it, roll highlights off into the headroom step:
   above 0.7 × the step, the brightest channel approaches the step (slope 1
   at the knee), keeping hue;
@@ -180,7 +190,9 @@ The HDR composites:
 
 The SDR composites do what BG3's do (the UI blended over the sRGB scene in
 sRGB, then BG3's SDR gamma setting) and decode the result as sRGB BT.709 into
-linear BT.2020. BG3's own composite writes the same values to a BGRA8Unorm
+linear BT.2020. In Vivid SDR (function constant 2) they then scale chroma by
+1 ÷ 0.70 around BT.709 luminance, in proportion to the scene's share of the
+pixel, and clamp to 0 to 1 in BT.2020. BG3's own composite writes the same values to a BGRA8Unorm
 drawable tagged Display P3.
 
 The shaders keep BG3's names, bindings and 16-byte constants, so metalfx's
@@ -251,9 +263,10 @@ scene (M5 Pro, 2560×1440, Studio Display P3, so no sRGB compression):
   frames' totals (8.37 ms and 7.51 ms) differ by more than that, because
   scene content and timing vary between captures.
 
-The LUT rebuild runs only when the headroom, mode or a setting changes. The
-variants are 29 extra pipeline builds per HDR composite function, at its
-creation.
+The LUT rebuild runs only when the headroom, mode or a setting changes
+(switching between an Improved mode and its Vivid one only binds another
+variant). The variants are 59 extra pipeline builds per HDR composite
+function and one per SDR composite function, at their creation.
 
 Improved HDR's colors are scaled in the composite rather than in BG3's LUT
 shader. A patched copy of `PPComputeDisplayLUT_ZCAM` (its IR rebuilt with
@@ -281,6 +294,9 @@ It checks:
   highlight;
 - the 16-byte constants;
 - that Improved HDR scales chroma by 0.70 around luminance;
+- that Vivid HDR keeps BG3's HDR saturation and leaves neutral colors alone;
+- that Vivid SDR pushes BT.709 red toward P3's, leaves neutral scenes and UI
+  alone and stays within 0 and SDR white;
 - that the sRGB variant brings BT.2020 green inside sRGB and leaves neutral
   colors alone;
 - that the roll-off leaves values below its knee alone and brings a 10x

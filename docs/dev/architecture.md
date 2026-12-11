@@ -561,9 +561,10 @@ only for a feature that adds options to it (metal-hud, metalfx).
   driver recycling cannot match a previous recording at the same address.
 - `src/features/improved-display/`: Improved Display (`BG3MFX_FEATURE_IMPROVED_DISPLAY=1`,
   requires metal-hooks and custom-menu; native). A Display Mode combo
-  (Improved SDR, Improved HDR; saved; before a choice, HDR where the
-  screen reports any potential headroom) chooses BG3's SDR
-  path or its HDR grading; Max Nits is dimmed. It replaces BG3's
+  (Improved SDR, Vivid SDR, Improved HDR, Vivid HDR; saved; before a
+  choice, Improved HDR where the screen reports any potential headroom)
+  chooses BG3's SDR path or its HDR grading, at SDR's saturation or (Vivid)
+  BG3's HDR saturation; Max Nits is dimmed. It replaces BG3's
   Windows-style PQ HDR with macOS EDR and ignores the launcher's HDR option.
   `ImprovedDisplay.mm` replaces `LSMTLView`'s init and `updateHDRState:` so
   the drawable is always RGBA16Float, extended-linear BT.2020, and BG3 takes
@@ -580,8 +581,9 @@ only for a feature that adds options to it (metal-hud, metalfx).
   covered UI blended as BG3's SDR composite does) and `CombineUI` and
   `CombineUI_NoUI` (BG3's SDR composite, decoded as sRGB BT.709) with
   `ImprovedDisplayShader.h`'s (Improved HDR also scales chroma to SDR's),
-  and substitutes HDR variants that compress into sRGB on screens without P3
-  and roll highlights off into the headroom where BG3's LUT would clamp them.
+  and substitutes variants that apply BG3's HDR saturation (Vivid SDR and HDR),
+  compress into sRGB on screens without P3 and roll highlights off into the
+  headroom where BG3's LUT would clamp them.
   One patched instruction starts BG3's HDR calibration at its paper white and
   contrast phase, skipping the peak luminance page.
 - `src/features/thread-idling/ThreadIdling.*`: CPU Thread Idling (`BG3MFX_FEATURE_THREAD_IDLING=1`). BG3's idle workers, job scheduler,

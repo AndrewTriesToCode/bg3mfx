@@ -1,7 +1,8 @@
 // Synthetic: bg3mfx's CombineUI_HDR and CombineUINo_UI_HDR replacements,
 // drawn into RGBA16Float from a PQ scene and an sRGB UI, against the expected
-// extended-linear BT.2020 values (1.0 = SDR white, 100 nits), and the sRGB
-// variant's gamut compression of a P3 primary; and the CombineUI and
+// extended-linear BT.2020 values (1.0 = SDR white, 100 nits), the sRGB
+// variant's gamut compression of a P3 primary and the Vivid variant's
+// saturation; and the CombineUI and
 // CombineUI_NoUI replacements from an sRGB scene, against BG3's SDR blend
 // decoded as sRGB BT.709.
 #import <Foundation/Foundation.h>
@@ -66,10 +67,12 @@ int main() {
         const float combine[4] = {300.0f, 1.0f, 1.0f, 100.0f};
         id<MTLCommandQueue> queue = [device newCommandQueue];
 
-        auto draw = [&](NSString *fragment, bool srgb, float out[w][4], id<MTLTexture> base = nil, float rolloff = 0.0f) {
+        auto draw = [&](NSString *fragment, bool srgb, float out[w][4], id<MTLTexture> base = nil, float rolloff = 0.0f,
+                        bool vivid = false) {
             MTLFunctionConstantValues *constants = [MTLFunctionConstantValues new];
             [constants setConstantValue:&srgb type:MTLDataTypeBool atIndex:0];
             [constants setConstantValue:&rolloff type:MTLDataTypeFloat atIndex:1];
+            [constants setConstantValue:&vivid type:MTLDataTypeBool atIndex:2];
             MTLRenderPipelineDescriptor *pd = [MTLRenderPipelineDescriptor new];
             pd.vertexFunction = [library newFunctionWithName:@"DefaultVS"];
             pd.fragmentFunction = [library newFunctionWithName:fragment constantValues:constants error:nil];
@@ -128,6 +131,10 @@ int main() {
         check(near(out[4][1], 0.678f + 0.70f * (1.0f - 0.678f)) && near(out[4][0], 0.30f * 0.678f),
               "Improved HDR scales BT.2020 green's chroma by 0.70 around its luminance");
         check(red709(out[4]) < -0.1f, "and it is still outside sRGB without compression");
+        float vivid[w][4] = {};
+        draw(@"CombineUINo_UI_HDR", false, vivid, nil, 0.0f, true);
+        check(near(vivid[4][1], 1.0f) && vivid[4][0] < 0.01f, "Vivid HDR keeps BG3's HDR saturation");
+        check(near(vivid[0][0], 1.0f) && near(vivid[3][1], 10.0f), "and leaves neutral colors alone");
         float srgb[w][4] = {};
         draw(@"CombineUI_HDR", true, srgb);
         check(red709(srgb[4]) > -0.005f, "the sRGB variant brings P3 green inside sRGB");
@@ -161,6 +168,12 @@ int main() {
               "SDR: BT.709 red lands on BT.709 red in BT.2020, not P3's");
         check(sdr[5][0] < 0.001f, "SDR: black stays black");
         for (int x = 0; x < w; ++x) check(sdr[x][3] == 1.0f && sdr[x][1] <= 1.0f, "SDR: opaque output within SDR white");
+        float vividSDR[w][4] = {};
+        draw(@"CombineUI", false, vividSDR, sdrTexture, 0.0f, true);
+        check(vividSDR[4][0] > 0.75f && vividSDR[4][1] < 0.03f, "Vivid SDR saturates BT.709 red past BT.709, toward P3's red");
+        for (int x = 0; x < 4; ++x) check(near(vividSDR[x][1], sdr[x][1]), "Vivid SDR leaves neutral scenes and UI alone");
+        for (int x = 0; x < w; ++x)
+            check(vividSDR[x][0] >= 0.0f && vividSDR[x][2] >= 0.0f && vividSDR[x][0] <= 1.0f, "Vivid SDR stays within 0 and SDR white");
         float sdrNoUI[w][4] = {};
         draw(@"CombineUI_NoUI", false, sdrNoUI, sdrTexture);
         check(near(sdrNoUI[3][1], srgbToLinear(grey)) && near(sdrNoUI[2][1], srgbToLinear(grey)), "SDR no-UI passes the scene through");

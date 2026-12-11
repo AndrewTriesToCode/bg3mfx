@@ -39,10 +39,11 @@
 //   RGB10A2Unorm instead; those are retargeted too.
 // - BG3's HDR calibration skips its peak luminance page.
 // - A Display Mode combo in Video options picks the look: Improved SDR (BG3's
-//   SDR image in its own BT.709 colors, at SDR white) or Improved HDR (BG3's
-//   HDR grading, peaking at the headroom). The choice is saved; until there
-//   is one, screens with any potential headroom get Improved HDR and others
-//   Improved SDR.
+//   SDR image in its own BT.709 colors, at SDR white), Improved HDR (BG3's
+//   HDR grading, peaking at the headroom, at SDR's saturation) or Vivid HDR
+//   (the same, at BG3's HDR saturation), or Vivid SDR (BG3's SDR image at
+//   that saturation). The choice is saved; until there is one, screens with
+//   any potential headroom get Improved HDR and others Improved SDR.
 // This build's ImprovedDisplay values (BG3MFXBuild::Build); Root selects the build
 // before any feature installs.
 static const BG3MFXBuild::Build::ImprovedDisplaySites &Native() { return BG3MFXBuild::Active().ImprovedDisplay; }
@@ -70,14 +71,18 @@ std::atomic<bool> active{false};
 // the look it resolves to. With no choice, the window's screen gets
 // Improved HDR where its potential headroom (fixed per screen and preset,
 // unlike the current headroom) is above 1: XDR screens, and others that
-// report headroom at lower brightness.
-enum Mode : int { None = -1, SDR = 0, HDR = 1 };
+// report headroom at lower brightness. Vivid HDR is Improved HDR with BG3's
+// HDR saturation, and Vivid SDR Improved SDR with it; only the composition
+// applies it.
+enum Mode : int { None = -1, SDR = 0, HDR = 1, Vivid = 2, VividSDR = 3 };
 constexpr uint16_t modeID = 0x7f10, refreshRateID = 0x50, maxNitsID = 0x55;
 constexpr float hdrPotentialHeadroom = 1.01f;
 NSString *const modePreference = @"BG3MFXDisplayModeChoice";
 std::atomic<int> modeChoice{None};
 std::atomic<float> potentialHeadroom{1.0f};
 std::atomic<bool> hdrLook{false};
+std::atomic<bool> vividLook{false};
+bool validChoice(int choice) { return choice == SDR || choice == HDR || choice == Vivid || choice == VividSDR; }
 
 // Improved HDR: BG3's HDR tone scale with SDR's mid grey, peaking at the
 // screen's headroom.
@@ -165,9 +170,12 @@ HDRTone hdrTone(float contrast) {
 }
 // Resolves the look. BG3 switches between its HDR and SDR paths on the next
 // frame; a change also rebuilds the display LUT as a headroom change does.
+// Vivid only changes which composition variant is bound.
 void resolveMode() {
     const int choice = modeChoice.load(std::memory_order_relaxed);
-    const bool hdr = choice == None ? potentialHeadroom.load(std::memory_order_relaxed) >= hdrPotentialHeadroom : choice == HDR;
+    const bool hdr = choice == None ? potentialHeadroom.load(std::memory_order_relaxed) >= hdrPotentialHeadroom
+                                    : choice == HDR || choice == Vivid;
+    vividLook.store(choice == Vivid || choice == VividSDR, std::memory_order_relaxed);
     if (hdrLook.exchange(hdr, std::memory_order_relaxed) != hdr) headroomGeneration.fetch_add(1, std::memory_order_release);
 }
 void observeHeadroom(float current) {
@@ -268,7 +276,7 @@ id<MTLDevice> libraryDevice;
 id<MTLLibrary> library;
 bool libraryFailed;
 char replacementKey;
-id<MTLFunction> replacementFunction(id<MTLDevice> device, NSString *name, bool srgb, float rolloff = 0.0f) {
+id<MTLFunction> replacementFunction(id<MTLDevice> device, NSString *name, bool srgb, float rolloff = 0.0f, bool vivid = false) {
     std::lock_guard<std::mutex> hold(libraryLock);
     if (device != libraryDevice) {
         libraryDevice = device;
@@ -283,6 +291,7 @@ id<MTLFunction> replacementFunction(id<MTLDevice> device, NSString *name, bool s
     MTLFunctionConstantValues *constants = [MTLFunctionConstantValues new];
     [constants setConstantValue:&srgb type:MTLDataTypeBool atIndex:0];
     [constants setConstantValue:&rolloff type:MTLDataTypeFloat atIndex:1];
+    [constants setConstantValue:&vivid type:MTLDataTypeBool atIndex:2];
     id<MTLFunction> function = library ? [library newFunctionWithName:name constantValues:constants error:nullptr] : nil;
     // Marked as bg3mfx's: a specialized function lists no function constants.
     if (function) objc_setAssociatedObject(function, &replacementKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -291,8 +300,11 @@ id<MTLFunction> replacementFunction(id<MTLDevice> device, NSString *name, bool s
 bool hdrComposition(NSString *name) {
     return [name isEqualToString:@"CombineUI_HDR"] || [name isEqualToString:@"CombineUINo_UI_HDR"];
 }
+bool sdrComposition(NSString *name) {
+    return [name isEqualToString:@"CombineUI"] || [name isEqualToString:@"CombineUI_NoUI"];
+}
 bool compositionFunction(NSString *name) {
-    return hdrComposition(name) || [name isEqualToString:@"CombineUI"] || [name isEqualToString:@"CombineUI_NoUI"];
+    return hdrComposition(name) || sdrComposition(name);
 }
 MTLRenderPipelineDescriptor *filterPipeline(id device, MTLRenderPipelineDescriptor *desc) {
     NSString *fragment = desc.fragmentFunction.name;
@@ -323,12 +335,14 @@ MTLRenderPipelineDescriptor *filterPipeline(id device, MTLRenderPipelineDescript
 }
 
 // Each HDR composition pipeline (already bg3mfx's function, from
-// filterPipeline) gets a variant for every other combination of sRGB
-// compression (for screens that can't show P3) and highlight roll-off (at each
-// headroom step), bound in its place while the screen and tone scale need it.
-// BG3's SDR image is BT.709 already.
+// filterPipeline) gets a variant for every other combination of saturation
+// (Improved or Vivid HDR), sRGB compression (for screens that can't show P3)
+// and highlight roll-off (at each headroom step), bound in its place while the
+// mode, screen and tone scale need it. BG3's SDR image is BT.709 already and
+// never exceeds SDR white, so an SDR composition gets only its Vivid variant.
 char variantsKey;
-constexpr int looks = BG3MFXImprovedDisplayRolloffSteps + 1, variantCount = 2 * looks;
+constexpr int looks = BG3MFXImprovedDisplayRolloffSteps + 1, variantCount = 4 * looks;
+int variantIndex(bool vivid, bool srgb, int look) { return ((vivid ? 2 : 0) + (srgb ? 1 : 0)) * looks + look; }
 int rolloffStep() {
     const float headroom = rolloffHeadroom.load(std::memory_order_relaxed);
     if (!(headroom > 0.0f)) return -1;
@@ -336,39 +350,46 @@ int rolloffStep() {
     while (step + 1 < BG3MFXImprovedDisplayRolloffSteps && BG3MFXImprovedDisplayRolloffHeadroom[step + 1] <= headroom * 1.001f) ++step;
     return step;
 }
+constexpr int sdrVariantCount = 2;
 bool claimComposition(id device, MTLRenderPipelineDescriptor *desc, id state, BG3MFXCreateRenderPipeline create) {
     NSString *fragment = desc.fragmentFunction.name;
-    if (!hdrComposition(fragment) || !objc_getAssociatedObject(desc.fragmentFunction, &replacementKey)) return false;
-    NSMutableArray *variants = [NSMutableArray arrayWithCapacity:variantCount];
-    for (int srgb = 0; srgb < 2; ++srgb)
-        for (int look = 0; look < looks; ++look) {
-            if (!srgb && !look) {
-                [variants addObject:NSNull.null];
-                continue;
-            }
-            MTLRenderPipelineDescriptor *variant = [desc copy];
-            const float rolloff = look ? BG3MFXImprovedDisplayRolloffHeadroom[look - 1] : 0.0f;
-            variant.fragmentFunction = replacementFunction(device, fragment, srgb, rolloff);
-            NSError *error = nil;
-            id pipeline = variant.fragmentFunction ? (__bridge_transfer id)create(device, @selector(newRenderPipelineStateWithDescriptor:error:), variant, &error) : nil;
-            if (!pipeline) {
-                static std::atomic<bool> reported{false};
-                if (!reported.exchange(true))
-                    BG3MFXFail([@"Improved Display could not build its composition variants; Improved HDR clips highlights at low headroom and P3 colors on sRGB screens: " stringByAppendingString:error.localizedDescription ?: @"unknown error"],
-                               nil, nil);
-                return false;
-            }
-            [variants addObject:pipeline];
+    const bool hdr = hdrComposition(fragment);
+    if ((!hdr && !sdrComposition(fragment)) || !objc_getAssociatedObject(desc.fragmentFunction, &replacementKey)) return false;
+    const int count = hdr ? variantCount : sdrVariantCount;
+    NSMutableArray *variants = [NSMutableArray arrayWithCapacity:count];
+    for (int index = 0; index < count; ++index) {
+        // An SDR composition's variants are {base, Vivid}.
+        const bool vivid = hdr ? index / (2 * looks) : index, srgb = hdr && index / looks % 2;
+        const int look = hdr ? index % looks : 0;
+        if (!vivid && !srgb && !look) {
+            [variants addObject:NSNull.null];
+            continue;
         }
+        MTLRenderPipelineDescriptor *variant = [desc copy];
+        const float rolloff = look ? BG3MFXImprovedDisplayRolloffHeadroom[look - 1] : 0.0f;
+        variant.fragmentFunction = replacementFunction(device, fragment, srgb, rolloff, vivid);
+        NSError *error = nil;
+        id pipeline = variant.fragmentFunction ? (__bridge_transfer id)create(device, @selector(newRenderPipelineStateWithDescriptor:error:), variant, &error) : nil;
+        if (!pipeline) {
+            static std::atomic<bool> reported{false};
+            if (!reported.exchange(true))
+                BG3MFXFail([@"Improved Display could not build its composition variants; Improved HDR clips highlights at low headroom and P3 colors on sRGB screens, and the Vivid modes show the Improved modes' colors: " stringByAppendingString:error.localizedDescription ?: @"unknown error"],
+                           nil, nil);
+            return false;
+        }
+        [variants addObject:pipeline];
+    }
     objc_setAssociatedObject(state, &variantsKey, variants, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return true;
 }
 id substituteComposition(__unsafe_unretained id state) {
-    const bool srgb = compressToSRGB.load(std::memory_order_relaxed);
+    const bool vivid = vividLook.load(std::memory_order_relaxed), srgb = compressToSRGB.load(std::memory_order_relaxed);
     const int step = rolloffStep();
-    if (!srgb && step < 0) return state;
+    if (!vivid && !srgb && step < 0) return state;
     NSArray *variants = objc_getAssociatedObject(state, &variantsKey);
-    id variant = variants.count == variantCount ? variants[(srgb ? looks : 0) + step + 1] : nil;
+    id variant = variants.count == variantCount      ? variants[variantIndex(vivid, srgb, step + 1)]
+                 : variants.count == sdrVariantCount ? variants[vivid ? 1 : 0]
+                                                     : nil;
     return variant && variant != NSNull.null ? variant : state;
 }
 
@@ -378,7 +399,7 @@ struct ModeText { const char *handle, *literal; };
 void modeChanged(void *, const void *item) {
     if (!item || BG3MFXMenuItemID(const_cast<void *>(item)) != modeID) return;
     const int value = BG3MFXMenuComboSelection(item);
-    if (value != SDR && value != HDR) return;
+    if (!validChoice(value)) return;
     modeChoice.store(value, std::memory_order_relaxed);
     [NSUserDefaults.standardUserDefaults setInteger:value forKey:modePreference];
     resolveMode();
@@ -411,21 +432,27 @@ void menuBuilt(void *manager) {
         BG3MFXMenuProblem(@"Could not add the Display Mode option.");
         return;
     }
-    const ModeText items[2][2] = {
-        {{"h00000000g0000g0000g0000g00000000f024", "Improved SDR"},
+    struct ModeItem { int value; ModeText name, description; };
+    const ModeItem items[] = {
+        {SDR, {"h00000000g0000g0000g0000g00000000f024", "Improved SDR"},
          {"h00000000g0000g0000g0000g00000000f025", "The game's SDR image, with accurate color and smooth gradients."}},
-        {{"h00000000g0000g0000g0000g00000000f026", "Improved HDR"},
-         {"h00000000g0000g0000g0000g00000000f027", "The game's HDR image, using the screen's full brightness."}}};
-    for (int value = SDR; value <= HDR; ++value) {
-        if (!makeTexts(name, description, items[value][0], items[value][1])) {
+        {VividSDR, {"h00000000g0000g0000g0000g00000000f02a", "Vivid SDR"},
+         {"h00000000g0000g0000g0000g00000000f02b", "Improved SDR with the game's stronger HDR colors, about 1.4x as saturated."}},
+        {HDR, {"h00000000g0000g0000g0000g00000000f026", "Improved HDR"},
+         {"h00000000g0000g0000g0000g00000000f027", "The game's HDR image, using the screen's full brightness."}},
+        {Vivid, {"h00000000g0000g0000g0000g00000000f028", "Vivid HDR"},
+         {"h00000000g0000g0000g0000g00000000f029", "Improved HDR with the game's stronger HDR colors, about 1.4x as saturated."}}};
+    for (const ModeItem &item : items) {
+        if (!makeTexts(name, description, item.name, item.description)) {
             BG3MFXMenuProblem(@"Could not register the Display Mode text.");
             return;
         }
-        BG3MFXMenuAppendComboValue(combo, value, name, description);
+        BG3MFXMenuAppendComboValue(combo, item.value, name, description);
         BG3MFXMenuDestroyText(name); BG3MFXMenuDestroyText(description);
     }
     BG3MFXMenuComboItemsChanged(combo);
-    BG3MFXMenuShowComboSelection(combo, hdrLook.load(std::memory_order_relaxed) ? HDR : SDR);
+    const int choice = modeChoice.load(std::memory_order_relaxed);
+    BG3MFXMenuShowComboSelection(combo, validChoice(choice) ? choice : hdrLook.load(std::memory_order_relaxed) ? HDR : SDR);
     // Right below Refresh Rate (combo 0x50); last if it is missing.
     const size_t count = BG3MFXMenuItemCount(manager);
     if (count && BG3MFXMenuItem(manager, count - 1) == combo)
@@ -478,7 +505,7 @@ BOOL installImprovedDisplay(const BG3MFXFeatureContext &context, NSError **error
     class_replaceMethod(view, stateSelector, (IMP)updateHDRStateHook, stateTypes);
     id saved = [NSUserDefaults.standardUserDefaults objectForKey:modePreference];
     const int choice = saved ? (int)[saved integerValue] : None;
-    modeChoice.store(choice == SDR || choice == HDR ? choice : None);
+    modeChoice.store(validChoice(choice) ? choice : None);
     BG3MFXMenuOnBuilt(menuBuilt);
     BG3MFXMenuWrapApplyCombo(modeApply);
     active.store(true);
