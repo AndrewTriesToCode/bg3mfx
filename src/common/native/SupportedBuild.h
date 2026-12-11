@@ -2,9 +2,9 @@
 // Single supported Steam executable. C/Objective-C, C++, and the Python
 // development launcher consume these definitions. Addresses below are unslid
 // ARM64 virtual addresses; installers retain their instruction/shape guards.
-#define BG3MFX_SUPPORTED_VERSION "4.1.1.7631656"
-#define BG3MFX_SUPPORTED_SHA256 "d81e0420d9158e6e58c55af62e8490366768d7376a92868d3bf55d05d561519b"
-#define BG3MFX_SUPPORTED_ARM64_UUID "3B6F6492-114E-3EA2-BC64-DFDDBD361434"
+#define BG3MFX_SUPPORTED_VERSION "4.1.1.7854485"
+#define BG3MFX_SUPPORTED_SHA256 "043b073a3586bbf806da0dc2bee53a582f8c18306dedbba1221a14eef836cd59"
+#define BG3MFX_SUPPORTED_ARM64_UUID "C3C09FA4-EDA7-31AB-9165-9EFD0288CBB6"
 
 #ifdef __cplusplus
 #include <cstddef>
@@ -16,25 +16,25 @@ inline constexpr uint32_t HeaderCommandBytes = 0x1b28;
 namespace Menu {
 inline constexpr uintptr_t ResolveText = 0x1065465e4;
 inline constexpr uintptr_t SetQuality = 0x10640df94;
-inline constexpr uintptr_t RefreshQuality = 0x103291ef8;
-inline constexpr uintptr_t PublishSettings = 0x1032906c4;
+inline constexpr uintptr_t RefreshQuality = 0x103291ca8;
+inline constexpr uintptr_t PublishSettings = 0x103290474;
 inline constexpr uintptr_t TranslationRepository = 0x108b26098;
 inline constexpr uintptr_t MakeHandle = 0x106535df4;
 inline constexpr uintptr_t AddTranslatedString = 0x106549388;
 inline constexpr uintptr_t MakeText = 0x106545cc4;
 inline constexpr uintptr_t DestroyHandle = 0x1064d0c60;
 inline constexpr uintptr_t DestroyText = 0x106545e94;
-inline constexpr uintptr_t AppendComboValue = 0x103294954;
-inline constexpr uintptr_t AddTickBox = 0x1030a39bc;
+inline constexpr uintptr_t AppendComboValue = 0x103294704;
+inline constexpr uintptr_t AddTickBox = 0x1030a376c;
 // OptionManagerBase::AddComboBoxOption(id, name, description): returns the
 // combo, filled with ComboBoxManager::AddComboItem (AppendComboValue).
-inline constexpr uintptr_t AddCombo = 0x1030a3e4c;
+inline constexpr uintptr_t AddCombo = 0x1030a3bfc;
 // OptionManagerBase::AddSliderOption(id, name, description, value, min, max,
 // bool): Max Frame Rate (id 0x54) passes 10, 240 and true.
-inline constexpr uintptr_t AddSlider = 0x1030a4784;
+inline constexpr uintptr_t AddSlider = 0x1030a4534;
 inline constexpr uintptr_t Callbacks = 0x1087ac1a0;
-inline constexpr uintptr_t Init = 0x103288fb8;
-inline constexpr uintptr_t ApplyCombo = 0x103290180;
+inline constexpr uintptr_t Init = 0x103288d68;
+inline constexpr uintptr_t ApplyCombo = 0x10328ff30;
 }
 namespace Temporal {
 inline constexpr uintptr_t PostProcessStageVTable = 0x10886b5a0;
@@ -63,7 +63,7 @@ inline constexpr uint16_t TickBoxID = 105, SliderID = 106;
 // and becomes a nop. (Its anti-aliasing check never applies: TAA is value 2.)
 // rf::GraphicSettings::SetResolutionUpscaleFSR1 (Native::SetQuality) always
 // clears CAS (+0xa1), so metalfx puts the player's choice back after it.
-inline constexpr uintptr_t ApplyTickBoxTypeCheck = 0x10329060c;
+inline constexpr uintptr_t ApplyTickBoxTypeCheck = 0x1032903bc;
 inline constexpr uint32_t ApplyTickBoxTypeCheckOriginal = 0x54000083, ApplyTickBoxTypeCheckPatched = 0xd503201f;
 }
 namespace ThreadIdling {
@@ -85,14 +85,15 @@ inline constexpr uintptr_t SetupResume = 0x1060e01a8;
 inline constexpr uintptr_t FrameReset = 0x10645da54;
 }
 namespace Lua {
-inline constexpr uintptr_t LongjmpCall = 0x100769e8c;
-inline constexpr uintptr_t SetjmpCall = 0x100769f64;
+inline constexpr uintptr_t LongjmpCall = 0x100769c3c;
+inline constexpr uintptr_t SetjmpCall = 0x100769d14;
+inline constexpr uint32_t LongjmpInstruction = 0x95c18cbc, SetjmpInstruction = 0x95c18e3f;
 }
 // script-fixes (src/features/script-fixes/): an entry hook on Lua 5.4's
 // lua_load, through which Khonsu compiles every Thoth and Anubis script.
 // `sub sp, sp, #0x60`.
 namespace ScriptFixes {
-inline constexpr uintptr_t LuaLoad = 0x1007602a0;
+inline constexpr uintptr_t LuaLoad = 0x100760050;
 inline constexpr uint32_t LuaLoadFirst = 0xd10183ff;
 // ls::FileReader::FileReader(Path const&, EType, EnumFlags) (C1; returns
 // this), through which (anonymous)::LoadModifiersFromDisk reads AI
@@ -115,28 +116,28 @@ inline constexpr size_t StringLong = 0x0f, StringLength = 0x08;
 // functions; the others are functions whose first four instructions are
 // replaced by a jump through x16 (no branch targets them).
 namespace Animation {
-inline constexpr uintptr_t Multiply4x3Slot = 0x1088ad5b8, Multiply4x3Generic = 0x100746e98;
-inline constexpr uintptr_t Multiply4x3TransposeSlot = 0x1088ad5c0, Multiply4x3TransposeGeneric = 0x100747244;
-inline constexpr uintptr_t FullWorldPoseSlot = 0x1088ad5a0, FullWorldPoseGeneric = 0x100727734;
-inline constexpr uintptr_t CompositeTransposeSlot = 0x1088ad5b0, CompositeTransposeGeneric = 0x1007277f8;
-inline constexpr uintptr_t MatrixEqualsQuaternion3x3 = 0x1007452b8;
-inline constexpr uintptr_t CurveExtractKnotValuesD4nK16uC15u = 0x100739a54;
-inline constexpr uintptr_t FindKnotU8 = 0x100741ad8, FindKnotU16 = 0x100741a24, FindKnotU32 = 0x100741970;
+inline constexpr uintptr_t Multiply4x3Slot = 0x1088ad5b8, Multiply4x3Generic = 0x100746c48;
+inline constexpr uintptr_t Multiply4x3TransposeSlot = 0x1088ad5c0, Multiply4x3TransposeGeneric = 0x100746ff4;
+inline constexpr uintptr_t FullWorldPoseSlot = 0x1088ad5a0, FullWorldPoseGeneric = 0x1007274e4;
+inline constexpr uintptr_t CompositeTransposeSlot = 0x1088ad5b0, CompositeTransposeGeneric = 0x1007275a8;
+inline constexpr uintptr_t MatrixEqualsQuaternion3x3 = 0x100745068;
+inline constexpr uintptr_t CurveExtractKnotValuesD4nK16uC15u = 0x100739804;
+inline constexpr uintptr_t FindKnotU8 = 0x100741888, FindKnotU16 = 0x1007417d4, FindKnotU32 = 0x100741720;
 inline constexpr uint32_t MatrixEqualsQuaternion3x3Entry[] = {0xd10103ff, 0xf9001fe0, 0xf9001be1, 0xf9401be8};
 inline constexpr uint32_t CurveExtractEntry[] = {0xd10303ff, 0xa90b7bfd, 0x9102c3fd, 0xb003e808};
 inline constexpr uint32_t FindKnotEntry[] = {0xd100c3ff, 0xa9027bfd, 0x910083fd, 0xb81fc3a0};
-inline constexpr uintptr_t Normalize4 = 0x10072848c, NormalizeWithTest4 = 0x100743070;
-inline constexpr uintptr_t QuadraticCoefficients = 0x100727894, SampleBSpline2x4n = 0x100728cc8, SampleBSpline2x3 = 0x100728934;
-inline constexpr uintptr_t MatrixMultiply3x3 = 0x100745488, BuildCompositeTransform4x4 = 0x10075819c;
-inline constexpr uintptr_t BuildIndexedCompositeBufferTransposed = 0x10075a40c;
-inline constexpr uintptr_t CurveExtractKnotValuesD4nK8uC7u = 0x1007396ac, CurveExtractKnotValuesD3K8uC8u = 0x100733778;
+inline constexpr uintptr_t Normalize4 = 0x10072823c, NormalizeWithTest4 = 0x100742e20;
+inline constexpr uintptr_t QuadraticCoefficients = 0x100727644, SampleBSpline2x4n = 0x100728a78, SampleBSpline2x3 = 0x1007286e4;
+inline constexpr uintptr_t MatrixMultiply3x3 = 0x100745238, BuildCompositeTransform4x4 = 0x100757f4c;
+inline constexpr uintptr_t BuildIndexedCompositeBufferTransposed = 0x10075a1bc;
+inline constexpr uintptr_t CurveExtractKnotValuesD4nK8uC7u = 0x10073945c, CurveExtractKnotValuesD3K8uC8u = 0x100733528;
 inline constexpr uint32_t Normalize4Entry[] = {0xd10083ff, 0xa9017bfd, 0x910043fd, 0xf90007e0};
 inline constexpr uint32_t NormalizeWithTest4Entry[] = {0xd100c3ff, 0xa9027bfd, 0x910083fd, 0xf81f83a0};
 inline constexpr uint32_t QuadraticCoefficientsEntry[] = {0xd10183ff, 0xa9057bfd, 0x910143fd, 0xbc1fc3a0};
 // SampleBSpline2x4n and SampleBSpline2x3.
 inline constexpr uint32_t SampleBSplineEntry[] = {0xd10183ff, 0xa9057bfd, 0x910143fd, 0xf81f83a0};
 inline constexpr uint32_t MatrixMultiply3x3Entry[] = {0xd100c3ff, 0xf90017e0, 0xf90013e1, 0xf9000fe2};
-inline constexpr uint32_t BuildCompositeTransform4x4Entry[] = {0xd10203ff, 0xa9077bfd, 0x9101c3fd, 0xd003e708};
+inline constexpr uint32_t BuildCompositeTransform4x4Entry[] = {0xd10203ff, 0xa9077bfd, 0x9101c3fd, 0xf003e708};
 // BuildIndexedCompositeBufferTransposed and CurveExtractKnotValuesD3K8uC8u.
 inline constexpr uint32_t Frame0x80Entry[] = {0xd10203ff, 0xa9077bfd, 0x9101c3fd, 0xf81f83a0};
 // CurveExtractKnotValuesD4nK8uC7u, as D4nK16uC15u.
@@ -209,7 +210,7 @@ inline constexpr uint32_t AddTable = 0x91350129; // add x9, x9, #0xd40
 namespace CustomRenderStages {
 inline constexpr uintptr_t AppInitSlot = 0x1086a5408;     // vtable for App + 0x10 + 0x2c0
 inline constexpr uintptr_t AppAddSpanSlot = 0x1086a5410;  // + 0x2c8
-inline constexpr uintptr_t AppInit = 0x100bd6f30;         // App::InitFrameStages(view)
+inline constexpr uintptr_t AppInit = 0x100bd6ce0;         // App::InitFrameStages(view)
 inline constexpr uintptr_t AddSpan = 0x105d1aa80;         // BaseApp::InitFrameStages(view, Span)
 inline constexpr uintptr_t FullScreenPack = 0x10789ffc0;
 inline constexpr uintptr_t ShadowPack = 0x10789ffc3;
@@ -263,8 +264,8 @@ inline constexpr size_t Program = 0x08, DepthState = 0x10, StencilRef = 0x18, Ra
 namespace CustomPipelineBundles {
 // ls::Path::Path<STDString, _StringView>(root, prefix, name), as
 // RenderStage::LoadEngineShader calls it with root 1 and *DefaultShaderPath.
-inline constexpr uintptr_t MakePath = 0x1020cbcec;
-inline constexpr uintptr_t DestroyPath = 0x100bb6abc;            // ls::Path::~Path()
+inline constexpr uintptr_t MakePath = 0x1020cba9c;
+inline constexpr uintptr_t DestroyPath = 0x100bb686c;            // ls::Path::~Path()
 inline constexpr uintptr_t DefaultShaderPath = 0x108af4100;      // rf::details::RendererBase::s_DefaultShaderPath
 inline constexpr uintptr_t RendererData = 0x108af4050;           // (anonymous namespace)::s_Data
 inline constexpr int EngineShaderRoot = 1;
@@ -312,7 +313,7 @@ inline constexpr uint32_t RenderViewUpdateFirst = 0xd10783ff;
 // OnChangePhase steps it 1 (peak luminance), 2 (paper white and contrast),
 // 3 (done); DoInit and OnChangePhase select phase 1's pattern with
 // GraphicSettings+0x8d and phase 2's with +0x8c.
-inline constexpr uintptr_t CalibrationFirstPhase = 0x1024e7e58;
+inline constexpr uintptr_t CalibrationFirstPhase = 0x1024e7c08;
 inline constexpr uint32_t CalibrationFirstPhaseOriginal = 0x52800028; // mov w8, #1
 inline constexpr uint32_t CalibrationFirstPhasePatched = 0x52800048;  // mov w8, #2
 }

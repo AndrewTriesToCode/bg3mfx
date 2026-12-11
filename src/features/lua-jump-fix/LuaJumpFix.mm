@@ -16,10 +16,9 @@
 namespace Native = BG3MFXBuild::Lua;
 
 namespace {
-// BG3 4.1.1.7631656: `bl _longjmp` in luaD_throw and `bl _setjmp` in
+// `bl _longjmp` in luaD_throw and `bl _setjmp` in
 // luaD_rawrunprotected.
 const uintptr_t longjmpSite = Native::LongjmpCall, setjmpSite = Native::SetjmpCall;
-const uint32_t longjmpCall = 0x95c18c28, setjmpCall = 0x95c18dab;
 // Sequences around each call: `add x0, x8, #0x8; mov w1, #0x1` and
 // `add x0, x8, #0x8`.
 const uint32_t longjmpBefore[] = {0x91002100, 0x52800021}, setjmpBefore = 0x91002100;
@@ -35,8 +34,8 @@ BOOL BG3MFXInstallLuaJumpFix(intptr_t slide, NSError **error) {
     uintptr_t throwCall = longjmpSite + slide, protectCall = setjmpSite + slide;
     const auto *throwWords = reinterpret_cast<const uint32_t *>(throwCall - 8);
     const auto *protectWords = reinterpret_cast<const uint32_t *>(protectCall - 4);
-    if (memcmp(throwWords, longjmpBefore, sizeof longjmpBefore) != 0 || throwWords[2] != longjmpCall ||
-        protectWords[0] != setjmpBefore || protectWords[1] != setjmpCall)
+    if (memcmp(throwWords, longjmpBefore, sizeof longjmpBefore) != 0 || throwWords[2] != Native::LongjmpInstruction ||
+        protectWords[0] != setjmpBefore || protectWords[1] != Native::SetjmpInstruction)
         return fail(@"Unsupported Lua error handling.");
     // The islands follow the Temporal jitter islands in the zero header padding.
     uintptr_t island = BG3MFXBuild::HeaderPadding + slide + islandOffset;
