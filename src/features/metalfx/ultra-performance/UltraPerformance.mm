@@ -8,7 +8,9 @@
 #include <cstring>
 #include <vector>
 
-namespace Native = BG3MFXBuild::RenderScale;
+// This build's RenderScale values (BG3MFXBuild::Build); Root selects the build
+// before any feature installs.
+static const BG3MFXBuild::Build::RenderScaleSites &Native() { return BG3MFXBuild::Active().RenderScale; }
 
 namespace {
 // BG3's render scale table, plus quality 4's entry (1.0 while not active). BG3's
@@ -49,10 +51,10 @@ BOOL BG3MFXInstallUltraPerformance(intptr_t slide, NSError **error) {
     if (!(maximum > 1.5f)) return YES;
     scale = maximum * (1 - 1.0f / 300);
 
-    const uintptr_t tableAddress = Native::Table + slide;
-    if (memcmp(reinterpret_cast<const void *>(tableAddress), Native::TableOriginal, sizeof Native::TableOriginal))
+    const uintptr_t tableAddress = Native().Table + slide;
+    if (memcmp(reinterpret_cast<const void *>(tableAddress), Native().TableOriginal, sizeof Native().TableOriginal))
         return fail(@"Unsupported render scale table.");
-    for (const auto &compare : Native::Compares)
+    for (const auto &compare : Native().Compares)
         if (*reinterpret_cast<const uint32_t *>(compare.address + slide) != compare.original)
             return fail(@"Unsupported render scale quality check.");
     const uintptr_t island = BG3MFXBuild::HeaderPadding + slide + BG3MFXBuild::Islands::RenderScale.offset;
@@ -62,26 +64,26 @@ BOOL BG3MFXInstallUltraPerformance(intptr_t slide, NSError **error) {
     const size_t slot = island & 0xfff;
     if (slot % 8 || slot / 8 > 0xfff) return fail(@"Render scale island is misaligned.");
     std::vector<std::pair<uintptr_t, size_t>> ranges = {{island, BG3MFXBuild::Islands::RenderScale.bytes}};
-    for (const auto &load : Native::Loads) {
+    for (const auto &load : Native().Loads) {
         const uintptr_t pc = load.address + slide;
-        if (*reinterpret_cast<const uint32_t *>(pc) != load.adrp || *reinterpret_cast<const uint32_t *>(pc + 4) != Native::AddTable)
+        if (*reinterpret_cast<const uint32_t *>(pc) != load.adrp || *reinterpret_cast<const uint32_t *>(pc + 4) != Native().AddTable)
             return fail(@"Unsupported render scale table load.");
         if (!adrpReaches(pc, island)) return fail(@"Render scale island is out of range.");
         ranges.push_back({pc, 8});
     }
-    for (const auto &compare : Native::Compares) ranges.push_back({compare.address + slide, 4});
+    for (const auto &compare : Native().Compares) ranges.push_back({compare.address + slide, 4});
 
     auto result = BG3MFXPatchCode(ranges, [&] {
         // The island holds a pointer to the table; each site loads it in place of
         // the table's address: adrp x9, island page; ldr x9, [x9, slot].
         const uintptr_t pointer = reinterpret_cast<uintptr_t>(table);
         memcpy(reinterpret_cast<void *>(island), &pointer, sizeof pointer);
-        for (const auto &load : Native::Loads) {
+        for (const auto &load : Native().Loads) {
             const uintptr_t pc = load.address + slide;
             uint32_t code[2] = {adrp(pc, islandPage), (uint32_t)(0xf9400129 | ((slot / 8) << 10))};
             memcpy(reinterpret_cast<void *>(pc), code, sizeof code);
         }
-        for (const auto &compare : Native::Compares) memcpy(reinterpret_cast<void *>(compare.address + slide), &compare.patched, 4);
+        for (const auto &compare : Native().Compares) memcpy(reinterpret_cast<void *>(compare.address + slide), &compare.patched, 4);
     });
     if (result != BG3MFXCodePatchResult::Patched) return fail(@"Could not install Ultra Performance.");
     installed = true;

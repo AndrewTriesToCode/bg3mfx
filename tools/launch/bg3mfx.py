@@ -20,14 +20,20 @@ DEFAULT_APP = (
 _BUILD_HEADER = (Path(__file__).resolve().parents[2] / "src/common/native/SupportedBuild.h").read_text()
 
 
-def supported_build_value(name):
-    match = re.search(r'^#define ' + re.escape(name) + r' "([^"\n]+)"$', _BUILD_HEADER, re.MULTILINE)
-    if not match:
-        raise ValueError(f"Missing supported-build definition: {name}")
-    return match.group(1)
+def supported_builds():
+    """{executable SHA-256: version} from BG3MFX_SUPPORTED_BUILDS."""
+    builds = dict(
+        (sha256, version)
+        for version, sha256 in re.findall(
+            r'^\s*X\("([^"\n]+)", "([0-9a-f]{64})", "[0-9A-F-]{36}"\)', _BUILD_HEADER, re.MULTILINE
+        )
+    )
+    if not builds:
+        raise ValueError("Missing supported-build definitions: BG3MFX_SUPPORTED_BUILDS")
+    return builds
 
 
-SUPPORTED_EXECUTABLE_SHA256 = supported_build_value("BG3MFX_SUPPORTED_SHA256")
+SUPPORTED_BUILDS = supported_builds()
 # The runtime enables only the features named here (BG3MFX_FEATURE_<NAME>=1),
 # with the features they require, so a live test exercises one at a time. The
 # player launcher enables all of them.
@@ -51,7 +57,7 @@ FEATURES = (
 
 def feature_variable(name):
     return "BG3MFX_FEATURE_" + name.upper().replace("-", "_")
-SUPPORTED_VERSION = supported_build_value("BG3MFX_SUPPORTED_VERSION")
+SUPPORTED_VERSIONS = ", ".join(SUPPORTED_BUILDS.values())
 HUD_MENU_WARNING = re.compile(
     rb"NSEventModifierFlagFunction specified to -setKeyEquivalentModifierMask: "
     rb"for item <NSMenuItem: 0x[0-9a-fA-F]+ .+>, "
@@ -107,7 +113,7 @@ def inspect(app_arg):
     print(
         f"App: {app}\nVersion: {info['CFBundleVersion']}\n"
         f"Executable SHA-256: {checksum}\n"
-        f"Supported build: {'yes' if checksum == SUPPORTED_EXECUTABLE_SHA256 else 'no'}"
+        f"Supported build: {'yes' if checksum in SUPPORTED_BUILDS else 'no'}"
     )
 
 
@@ -129,8 +135,8 @@ def run_streaming(command, **kwargs):
 def launch(app_arg, features=()):
     app, _, executable = bundle(app_arg)
     require_stopped(executable)
-    if digest(executable) != SUPPORTED_EXECUTABLE_SHA256:
-        raise ValueError(f"MetalFX menu integration is validated only on BG3 {SUPPORTED_VERSION}")
+    if digest(executable) not in SUPPORTED_BUILDS:
+        raise ValueError(f"MetalFX menu integration is validated only on BG3 {SUPPORTED_VERSIONS}")
 
     project = Path(__file__).resolve().parents[2]
     runtime = project / "build" / "bin" / "libBG3MetalFX.dylib"

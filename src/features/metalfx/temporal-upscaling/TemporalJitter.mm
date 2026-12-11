@@ -13,7 +13,9 @@
 #include <cmath>
 #include <map>
 
-namespace Native = BG3MFXBuild::Temporal;
+// This build's Temporal values (BG3MFXBuild::Build); Root selects the build
+// before any feature installs.
+static const BG3MFXBuild::Build::TemporalSites &Native() { return BG3MFXBuild::Active().Temporal; }
 namespace Layout = BG3MFXBuild::Temporal::Layout;
 
 namespace {
@@ -36,12 +38,12 @@ bool upscaledView(void *view) {
     if (!stages || count>256) return false;
     for (unsigned i=0;i<count;++i) {
         void *stage=stages[i];
-        if (!stage || read<uintptr_t>(stage,Layout::VTable)!=uintptr_t(Native::PostProcessStageVTable+gameSlide) || !read<uint8_t>(stage,Layout::Enabled)) continue;
+        if (!stage || read<uintptr_t>(stage,Layout::VTable)!=uintptr_t(Native().PostProcessStageVTable+gameSlide) || !read<uint8_t>(stage,Layout::Enabled)) continue;
         void **steps=read<void **>(stage,Layout::StageSteps);
         unsigned n=read<unsigned>(stage,Layout::StageStepCount);
         if (!steps || n>256) return false;
         for (unsigned j=0;j<n;++j)
-            if (steps[j] && read<uintptr_t>(steps[j],Layout::VTable)==uintptr_t(Native::FSRStepVTable+gameSlide))
+            if (steps[j] && read<uintptr_t>(steps[j],Layout::VTable)==uintptr_t(Native().FSRStepVTable+gameSlide))
                 return read<uint8_t>(steps[j],Layout::Enabled)!=0;
     }
     return false;
@@ -66,7 +68,7 @@ extern "C" uint64_t BG3MFXTemporalJitterSample(void *view, uint64_t original) {
             #ifdef BG3MFX_JITTER_TEST
             void *settings=testSettings;
 #else
-            void *settings=*reinterpret_cast<void **>(Native::Settings+gameSlide);
+            void *settings=*reinterpret_cast<void **>(Native().Settings+gameSlide);
 #endif
             unsigned quality=settings ? read<uint8_t>(settings,Layout::SettingsQuality) : 2;
             static const unsigned phases[]={14,18,24,32};
@@ -102,17 +104,18 @@ static BOOL installJitter(intptr_t slide, NSError **error) {
     gameSlide=slide;
     auto fail=[&](NSString *message) { if(error) *error=[NSError errorWithDomain:@"BG3MFXTemporalJitter" code:1 userInfo:@{NSLocalizedDescriptionKey:message}]; return NO; };
     struct Site { uintptr_t address; uint32_t load; void (*wrapper)(); };
-    const Site sites[]={{Native::ProjectionLoad,0xfc685923,BG3MFXJitterProjection},
-        {Native::CameraLoad,0xfc685921,BG3MFXJitterCamera},{Native::VelocityLoad,0xfc685920,BG3MFXJitterVelocity}};
+    const auto &native=Native();
+    const Site sites[]={{native.ProjectionLoad,native.ProjectionLoadOriginal,BG3MFXJitterProjection},
+        {native.CameraLoad,native.CameraLoadOriginal,BG3MFXJitterCamera},{native.VelocityLoad,native.VelocityLoadOriginal,BG3MFXJitterVelocity}};
     // Root has already checked the executable UUID. Validate all new
     // sampling sites and the classifier's vtable methods before any mutation.
     for (auto s:sites) if (*reinterpret_cast<uint32_t *>(s.address+slide)!=s.load)
         return fail(@"Unsupported native jitter sampling instructions.");
-    if (*reinterpret_cast<uintptr_t *>(Native::PostProcessStageVTable+slide+Layout::ClassifierMethodSlot)!=uintptr_t(Native::PostProcessMethod+slide))
+    if (*reinterpret_cast<uintptr_t *>(Native().PostProcessStageVTable+slide+Layout::ClassifierMethodSlot)!=uintptr_t(Native().PostProcessMethod+slide))
         return fail(@"Unsupported native post-processing view layout.");
     auto *header=reinterpret_cast<const mach_header_64 *>(BG3MFXBuild::ImageBase+slide);
     uintptr_t island=BG3MFXHeaderPadding(header,slide,BG3MFXBuild::Islands::Temporal.bytes);
-    if (!island || header->sizeofcmds!=BG3MFXBuild::HeaderCommandBytes || island!=uintptr_t(BG3MFXBuild::HeaderPadding+slide))
+    if (!island || header->sizeofcmds!=BG3MFXBuild::Active().HeaderCommandBytes || island!=uintptr_t(BG3MFXBuild::HeaderPadding+slide))
         return fail(@"Unsupported native jitter header padding.");
     std::vector<std::pair<uintptr_t,size_t>> ranges={{island,vm_page_size}};
     for (unsigned i=0;i<3;++i) {

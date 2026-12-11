@@ -15,6 +15,8 @@ extern "C" void BG3MFXTestJitterVelocity(void *,void *,void *,void *);
 extern "C" void BG3MFXTestJitterProjectionResume(), BG3MFXTestJitterCameraResume(), BG3MFXTestJitterVelocityResume();
 template<class T> void put(std::vector<uint8_t> &v,size_t offset,T x) { memcpy(v.data()+offset,&x,sizeof x); }
 int main() {
+    // Root selects the running build; the fixtures follow the newest.
+    BG3MFXBuild::Select(BG3MFXBuild::Builds[0]);
     std::vector<uint8_t> view(0x3000), frame(32), camera(0x200), stage(0x2200), step(0x100), settings(0x100), velocity(32);
     void *stages[]={stage.data()}, *steps[]={step.data()};
     put(view,0x20,stages); put(view,0x2c,uint32_t(1));

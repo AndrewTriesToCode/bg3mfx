@@ -1,0 +1,169 @@
+#pragma once
+// Baldur's Gate 3 4.1.1.7631656 (Steam), universal executable: its ARM64
+// addresses and the original words each installer checks. See
+// SupportedBuild.h for what each value is.
+namespace BG3MFXBuild {
+inline constexpr Build Steam_4_1_1_7631656 = [] {
+    Build b{};
+    b.Version = "4.1.1.7631656";
+    b.SHA256 = "d81e0420d9158e6e58c55af62e8490366768d7376a92868d3bf55d05d561519b";
+    b.ARM64UUID = "3B6F6492-114E-3EA2-BC64-DFDDBD361434";
+    b.HeaderCommandBytes = 0x1b28;
+    b.Menu.ResolveText = 0x1065465e4;
+    b.Menu.SetQuality = 0x10640df94;
+    b.Menu.RefreshQuality = 0x103291ef8;
+    b.Menu.PublishSettings = 0x1032906c4;
+    b.Menu.TranslationRepository = 0x108b26098;
+    b.Menu.MakeHandle = 0x106535df4;
+    b.Menu.AddTranslatedString = 0x106549388;
+    b.Menu.MakeText = 0x106545cc4;
+    b.Menu.DestroyHandle = 0x1064d0c60;
+    b.Menu.DestroyText = 0x106545e94;
+    b.Menu.AppendComboValue = 0x103294954;
+    b.Menu.AddTickBox = 0x1030a39bc;
+    b.Menu.AddCombo = 0x1030a3e4c;
+    b.Menu.AddSlider = 0x1030a4784;
+    b.Menu.Callbacks = 0x1087ac1a0;
+    b.Menu.Init = 0x103288fb8;
+    b.Menu.ApplyCombo = 0x103290180;
+    b.Temporal.PostProcessStageVTable = 0x10886b5a0;
+    b.Temporal.FSRStepVTable = 0x10886c380;
+    b.Temporal.Settings = 0x108af4118;
+    b.Temporal.ProjectionLoad = 0x105f8bdc8;
+    b.Temporal.CameraLoad = 0x105f8af84;
+    b.Temporal.VelocityLoad = 0x106253924;
+    b.Temporal.ProjectionLoadOriginal = 0xfc685923;
+    b.Temporal.CameraLoadOriginal = 0xfc685921;
+    b.Temporal.VelocityLoadOriginal = 0xfc685920;
+    b.Temporal.PostProcessMethod = 0x10608f590;
+    b.CASRendering.UpdateIsRendering = 0x10609962c;
+    b.CASRendering.UpdateIsRenderingFirst = 0xf9408d08;
+    b.CASRendering.ApplyTickBoxTypeCheck = 0x10329060c;
+    b.CASRendering.ApplyTickBoxTypeCheckOriginal = 0x54000083;
+    b.ThreadIdling.WorkerBudget = 0x10655389c;
+    b.ThreadIdling.WorkerBudgetLoad = 0xf9401669;
+    b.ThreadIdling.SchedulerWindowFirst = 0x106551aec;
+    b.ThreadIdling.SchedulerWindowSecond = 0x106551c84;
+    Set(b.ThreadIdling.SchedulerWindow, {0x529150e9, 0x72a00029});
+    b.ThreadIdling.CapIdleYield = 0x1064d1e94;
+    b.ThreadIdling.CapTargetSelect = 0x1064d1c54;
+    b.ThreadIdling.CapIdleYieldCall = 0x944bed7f;
+    b.ThreadIdling.CapTargetSelectWord = 0x9a9fc11b;
+    b.UniformSlices.BindAlloc = 0x105d07dc0;
+    b.UniformSlices.BindResume = 0x105d07ffc;
+    b.UniformSlices.SetupAlloc = 0x1060e0174;
+    b.UniformSlices.SetupResume = 0x1060e01a8;
+    b.UniformSlices.FrameReset = 0x10645da54;
+    Set(b.UniformSlices.BindOriginal, {0xf9401c39, 0x91002334, 0xaa1403e0, 0x946b1509, 0xf9504b28, 0x4b0803e9, 0x92400d29, 0x8b080138, 0x8b150308, 0xf9104b28, 0xaa1403e0, 0x946b1504, 0xf9406fe1, 0x14000082});
+    Set(b.UniformSlices.SetupOriginal, {0xf9500277, 0x9107e2fb, 0xaa1b03e0, 0x945bb41c, 0xf95142e8, 0x4b0803e9, 0x92400d29, 0x8b08013c, 0x8b180388, 0xf91142e8, 0xaa1303f7, 0xaa1b03e0, 0x945bb416});
+    b.UniformSlices.FrameResetOriginal = 0x3d882680;
+    b.Lua.LongjmpCall = 0x100769e8c;
+    b.Lua.SetjmpCall = 0x100769f64;
+    Set(b.Lua.LongjmpBefore, {0x91002100, 0x52800021});
+    b.Lua.LongjmpInstruction = 0x95c18c28;
+    b.Lua.SetjmpBefore = 0x91002100;
+    b.Lua.SetjmpInstruction = 0x95c18dab;
+    b.ScriptFixes.LuaLoad = 0x1007602a0;
+    b.ScriptFixes.LuaLoadFirst = 0xd10183ff;
+    b.ScriptFixes.FileReaderInit = 0x1064cad78;
+    b.ScriptFixes.FileReaderInitFirst = 0xd10103ff;
+    b.Animation.Multiply4x3Slot = 0x1088ad5b8;
+    b.Animation.Multiply4x3Generic = 0x100746e98;
+    b.Animation.Multiply4x3TransposeSlot = 0x1088ad5c0;
+    b.Animation.Multiply4x3TransposeGeneric = 0x100747244;
+    b.Animation.FullWorldPoseSlot = 0x1088ad5a0;
+    b.Animation.FullWorldPoseGeneric = 0x100727734;
+    b.Animation.CompositeTransposeSlot = 0x1088ad5b0;
+    b.Animation.CompositeTransposeGeneric = 0x1007277f8;
+    b.Animation.MatrixEqualsQuaternion3x3 = 0x1007452b8;
+    b.Animation.CurveExtractKnotValuesD4nK16uC15u = 0x100739a54;
+    b.Animation.FindKnotU8 = 0x100741ad8;
+    b.Animation.FindKnotU16 = 0x100741a24;
+    b.Animation.FindKnotU32 = 0x100741970;
+    b.Animation.Normalize4 = 0x10072848c;
+    b.Animation.NormalizeWithTest4 = 0x100743070;
+    b.Animation.QuadraticCoefficients = 0x100727894;
+    b.Animation.SampleBSpline2x4n = 0x100728cc8;
+    b.Animation.SampleBSpline2x3 = 0x100728934;
+    b.Animation.MatrixMultiply3x3 = 0x100745488;
+    b.Animation.BuildCompositeTransform4x4 = 0x10075819c;
+    b.Animation.BuildIndexedCompositeBufferTransposed = 0x10075a40c;
+    b.Animation.CurveExtractKnotValuesD4nK8uC7u = 0x1007396ac;
+    b.Animation.CurveExtractKnotValuesD3K8uC8u = 0x100733778;
+    Set(b.Animation.MatrixEqualsQuaternion3x3Entry, {0xd10103ff, 0xf9001fe0, 0xf9001be1, 0xf9401be8});
+    Set(b.Animation.CurveExtractEntry, {0xd10303ff, 0xa90b7bfd, 0x9102c3fd, 0xb003e808});
+    Set(b.Animation.FindKnotEntry, {0xd100c3ff, 0xa9027bfd, 0x910083fd, 0xb81fc3a0});
+    Set(b.Animation.Normalize4Entry, {0xd10083ff, 0xa9017bfd, 0x910043fd, 0xf90007e0});
+    Set(b.Animation.NormalizeWithTest4Entry, {0xd100c3ff, 0xa9027bfd, 0x910083fd, 0xf81f83a0});
+    Set(b.Animation.QuadraticCoefficientsEntry, {0xd10183ff, 0xa9057bfd, 0x910143fd, 0xbc1fc3a0});
+    Set(b.Animation.SampleBSplineEntry, {0xd10183ff, 0xa9057bfd, 0x910143fd, 0xf81f83a0});
+    Set(b.Animation.MatrixMultiply3x3Entry, {0xd100c3ff, 0xf90017e0, 0xf90013e1, 0xf9000fe2});
+    Set(b.Animation.BuildCompositeTransform4x4Entry, {0xd10203ff, 0xa9077bfd, 0x9101c3fd, 0xd003e708});
+    Set(b.Animation.Frame0x80Entry, {0xd10203ff, 0xa9077bfd, 0x9101c3fd, 0xf81f83a0});
+    Set(b.Animation.CurveD4nK8uC7uEntry, {0xd10303ff, 0xa90b7bfd, 0x9102c3fd, 0xb003e808});
+    b.Animation.ScaleOffsetTable = 0x10785a5a0;
+    b.Animation.IdentityTable = 0x1088aab70;
+    b.ImprovedDrawDistance.ResetConstant = 0x107872b50;
+    Set(b.ImprovedDrawDistance.ResetConstantOriginal, {0x3c83126f, 0x3c9374bc, 0x3ca3d70a, 0x42480000});
+    b.ImprovedDrawDistance.ResetDistanceMove = 0x1064d2d54;
+    b.ImprovedDrawDistance.ResetDistanceMoveOriginal = 0x52a84909; // mov w9, #0x42480000
+    b.SSAOBlur.Bind = 0x1061086c8;
+    Set(b.SSAOBlur.BindOriginal, {0x91002260, 0x52800115, 0x52800501, 0x52800102, 0x940e7a50, 0xf9000414, 0x9000bb48, 0x3dc2e500, 0x3d800400, 0x52801fe8, 0x39008008, 0x39000015, 0x1400000e});
+    b.RenderScale.Table = 0x107872d40;
+    Set(b.RenderScale.TableOriginal, {1.3f, 1.5f, 1.7f, 2.0f});
+    Set(b.RenderScale.Compares, {
+        {0x10641a49c, 0x71000d1f, 0x7100111f},  // Resize: cmp w8, #3 -> #4 (b.gt)
+        {0x10641a4ac, 0x71000d1f, 0x7100111f},  // Resize: cmp w8, #3 -> #4 (b.hi)
+        {0x105d18e24, 0x71000d1f, 0x7100111f},  // InitAPI: cmp w8, #3 -> #4 (b.gt)
+        {0x105d18e34, 0x71000d1f, 0x7100111f},  // InitAPI: cmp w8, #3 -> #4 (b.hi)
+        {0x1060b5e90, 0xf1000d1f, 0xf100111f},  // FSR kernel: cmp x8, #3 -> #4 (b.hi)
+    });
+    Set(b.RenderScale.Loads, {
+        {0x10641a4b4, 0x9000a2c9},  // Resize
+        {0x105d18e3c, 0xd000dac9},  // InitAPI
+        {0x1060b5e98, 0xb000bde9},  // FSR kernel
+    });
+    b.RenderScale.AddTable = 0x91350129;
+    b.CustomRenderStages.AppInitSlot = 0x1086a5408;
+    b.CustomRenderStages.AppAddSpanSlot = 0x1086a5410;
+    b.CustomRenderStages.AppInit = 0x100bd6f30;
+    b.CustomRenderStages.AddSpan = 0x105d1aa80;
+    b.CustomRenderStages.FullScreenPack = 0x10789ffc0;
+    b.CustomRenderStages.ShadowPack = 0x10789ffc3;
+    b.CustomRenderStages.FirstPack = 0x10789ffc4;
+    b.CustomRenderStages.EarlyVtResolvePack = 0x10789ffcb;
+    b.CustomRenderStages.SecondPack = 0x10789ffcc;
+    b.CustomRenderStages.ThirdPack = 0x10789ffd4;
+    b.CustomRenderStages.AdditionalPack = 0x10789ffdc;
+    Set(b.CustomRenderStages.StageMethods, {
+        {0x03, 3, 0x10885c890, 0x105d45ac0},  // CascadedShadowMaskStage::Load
+        {0x03, 4, 0x10885c898, 0x105d48588},  // CascadedShadowMaskStage::Unload
+        {0x03, 7, 0x10885c8b0, 0x1060d914c},  // CascadedShadowMaskStage::StartRecording (RenderStage's)
+        {0x0b, 3, 0x10885dc20, 0x105dd5ae4},  // DeferredBufferStage::Load
+        {0x0b, 4, 0x10885dc28, 0x105dd8710},  // DeferredBufferStage::Unload
+        {0x0b, 5, 0x10885dc30, 0x105dd8c08},  // DeferredBufferStage::Submit
+        {0x0b, 7, 0x10885dc40, 0x105dd8cec},  // DeferredBufferStage::StartRecording
+    });
+    b.CustomPipelineBundles.MakePath = 0x1020cbcec;
+    b.CustomPipelineBundles.DestroyPath = 0x100bb6abc;
+    b.CustomPipelineBundles.DefaultShaderPath = 0x108af4100;
+    b.CustomPipelineBundles.RendererData = 0x108af4050;
+    b.CustomPipelineBundles.CreateShader = 0x106419d50;
+    b.CustomPipelineBundles.CreateShaderFirst = 0xd10543ff;
+    b.CustomPipelineBundles.CreateDepthState = 0x106459568;
+    b.CustomPipelineBundles.CreateDepthStateFirst = 0xd10283ff;
+    b.CustomPipelineBundles.CreateBlendState = 0x106459080;
+    b.CustomPipelineBundles.CreateBlendStateFirst = 0xd10243ff;
+    b.CustomPipelineBundles.CreateRasterizerState = 0x106459c7c;
+    b.CustomPipelineBundles.CreateRasterizerStateFirst = 0xa9bc5ff8;
+    b.ImprovedDisplay.InitTsParams = 0x105c88ed0;
+    b.ImprovedDisplay.InitTsParamsFirst = 0xd10343ff;
+    b.ImprovedDisplay.RenderViewUpdate = 0x105f7d48c;
+    b.ImprovedDisplay.RenderViewUpdateFirst = 0xd10783ff;
+    b.ImprovedDisplay.CalibrationFirstPhase = 0x1024e7e58;
+    b.ImprovedDisplay.CalibrationFirstPhaseOriginal = 0x52800028;
+    b.Shadows.GetTextureSRV = 0x1064410cc;
+    b.Shadows.SetTextureSafe = 0x10642c5c0;
+    return b;
+}();
+}

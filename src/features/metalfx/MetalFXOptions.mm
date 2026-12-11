@@ -18,7 +18,9 @@
 // checkbox is dimmed while VSync is Off, and while it is ticked choosing VSync Off
 // snaps back to the previous Double or Triple.
 
-namespace Native = BG3MFXBuild::Menu;
+// This build's Menu values (BG3MFXBuild::Build); Root selects the build
+// before any feature installs.
+static const BG3MFXBuild::Build::MenuSites &Native() { return BG3MFXBuild::Active().Menu; }
 namespace Layout = BG3MFXBuild::Menu::Layout;
 
 namespace {
@@ -61,10 +63,10 @@ bool bg3VSyncOn() {
     int standalone = standaloneVSync.load();
     if (standalone >= 0) return standalone != 0;
     if (!slide) return true;
-    void *settings = *at<void **>(BG3MFXBuild::Temporal::Settings);
+    void *settings = *at<void **>(BG3MFXBuild::Active().Temporal.Settings);
     return !settings || field<uint8_t>(settings, BG3MFXBuild::Temporal::Layout::SettingsVSync) != 0;
 }
-void publishSettings(void *manager) { at<void (*)(void *, bool)>(Native::PublishSettings)(manager, false); }
+void publishSettings(void *manager) { at<void (*)(void *, bool)>(Native().PublishSettings)(manager, false); }
 bool frameGenerationSupported() {
     static bool supported = [MTLFXFrameInterpolatorDescriptor supportsMetal4FX:MTLCreateSystemDefaultDevice()];
     return supported;
@@ -210,7 +212,7 @@ void offerReducedQualities(void *manager, int mode) {
 void restoreCustomQuality(void *manager, int mode, int value, bool refresh) {
     // Applying native type 1 always chooses Balanced. Reapply the requested
     // quality through BG3's setter, including the actual render-resolution state.
-    at<void (*)(void *, int)>(Native::SetQuality)(static_cast<char *>(manager) + Layout::SettingsStorage, value);
+    at<void (*)(void *, int)>(Native().SetQuality)(static_cast<char *>(manager) + Layout::SettingsStorage, value);
     if (!refresh) return;
     offerReducedQualities(manager, mode);
     // The native type callback already rebuilt the quality list. Rebuilding it
@@ -222,7 +224,7 @@ void restoreCustomQuality(void *manager, int mode, int value, bool refresh) {
         BG3MFXMenuShowComboSelection(quality, value);
         return;
     }
-    at<void (*)(void *)>(Native::RefreshQuality)(manager);
+    at<void (*)(void *)>(Native().RefreshQuality)(manager);
 }
 void qualityChanged(void *storage, const void *item) {
     int value = item ? BG3MFXMenuComboSelection(item) : -1;
@@ -486,7 +488,7 @@ void BG3MFXPublishStartupSettings(void) {
     int quality = reducedOffered(mode) ? startupQuality.load() : 0;
     int cas = metalFXValue(mode) && BG3MFXCASSharpeningInstalled() ? startupCAS.load() : -1;
     if (!quality && cas < 0) return;
-    void *settings = *at<void **>(BG3MFXBuild::Temporal::Settings);
+    void *settings = *at<void **>(BG3MFXBuild::Active().Temporal.Settings);
     if (!settings) return;
     bool qualityDue = quality && field<uint8_t>(settings, BG3MFXBuild::Temporal::Layout::SettingsQuality) != quality;
     bool casDue = cas >= 0 && field<uint8_t>(settings, BG3MFXBuild::CASRendering::SettingsCASEnabled) != cas;
@@ -496,7 +498,7 @@ void BG3MFXPublishStartupSettings(void) {
     double now = CACurrentMediaTime(), last = published.load();
     if (now - last < 1 || !published.compare_exchange_strong(last, now)) return;
     dispatch_async(dispatch_get_main_queue(), ^{
-        void *current = *at<void **>(BG3MFXBuild::Temporal::Settings);
+        void *current = *at<void **>(BG3MFXBuild::Active().Temporal.Settings);
         if (BG3MFXMenuOptionsBuilt() || !current) return;
         // PublishSettings reads only the manager's settings storage (its two
         // strings by copy) and +0x131, so a zeroed manager holding a copy of
@@ -508,7 +510,7 @@ void BG3MFXPublishStartupSettings(void) {
         uint8_t &casEnabled = field<uint8_t>(storage, BG3MFXBuild::CASRendering::SettingsCASEnabled);
         uint8_t keptCAS = cas >= 0 ? (uint8_t)cas : casEnabled;
         // The quality setter clears CAS; keep sharpness and the CAS choice.
-        if (qualityDue) at<void (*)(void *, int)>(Native::SetQuality)(storage, quality);
+        if (qualityDue) at<void (*)(void *, int)>(Native().SetQuality)(storage, quality);
         field<float>(storage, BG3MFXBuild::Temporal::Layout::SettingsSharpness) = sharpness;
         casEnabled = keptCAS;
         publishSettings(manager);

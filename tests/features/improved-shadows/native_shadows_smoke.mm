@@ -60,7 +60,7 @@ void *currentNormal = &gbuffer0;
 bool normalPresent = true;
 void stubGetTextureSRV(TextureBindingInfo *out, void *graph, uint32_t hash, int32_t slice, int32_t view) {
     ++lookups;
-    check(graph == sceneGraph && hash == Native::GBuffer0 && slice == -1 && view == 0, "GetTextureSRV is called as the kernel calls it");
+    check(graph == sceneGraph && hash == BG3MFXBuild::Shadows::GBuffer0 && slice == -1 && view == 0, "GetTextureSRV is called as the kernel calls it");
     memset(out, 0, sizeof *out);
     if (normalPresent) { out->texture = currentNormal; memset(out->view, 0x5a, sizeof out->view); }
 }

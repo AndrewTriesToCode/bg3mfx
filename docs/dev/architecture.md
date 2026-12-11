@@ -322,7 +322,7 @@ does not alter the app bundle.
 - `src/common/`: the feature interface (`Feature.h`) and failure reporting
   (`Notice.h`).
 - `src/common/gpu/`: reusable MetalFX encoding and GPU resource ownership.
-- `src/common/native/`: shared guarded code patching and the canonical supported-build manifest.
+- `src/common/native/`: shared guarded code patching and the supported-build manifest (`SupportedBuild.h`, one `builds/<version>.h` per supported build).
 - `src/features/metal-hooks/`: the metal-hooks feature (Metal interception).
   It owns hook installation, shared encoder state and original-method
   dispatch; `MetalHooks.h` is its interface for features and
@@ -350,21 +350,34 @@ Use source-root include paths (for example `common/gpu/GPUResources.h`) with
 `-Isrc`. Both runtime variants share the Makefile's source and header lists;
 `make install` still installs only the player launcher and runtime.
 
-## Supported native build
+## Supported native builds
 
-[`SupportedBuild.h`](../../src/common/native/SupportedBuild.h) is the single
-source for the supported Steam version, universal-executable SHA-256, ARM64
-runtime UUID, unslid native addresses, native object-layout offsets, and reserved
-branch-island ranges. Addresses and offsets are grouped by feature. The player
-launcher compiles its identity constants from this header; the source-tree
-Python helper reads its version and hash from the same definitions.
+BG3MFX supports more than one Steam build at a time.
+[`SupportedBuild.h`](../../src/common/native/SupportedBuild.h) lists them in
+`BG3MFX_SUPPORTED_BUILDS` (version, universal-executable SHA-256, ARM64 runtime
+UUID; newest first). Each build's values are in
+[`builds/<version>.h`](../../src/common/native/builds/): a `BG3MFXBuild::Build`
+with the unslid native addresses and the original instructions and data each
+installer checks, grouped by feature. The rest of `SupportedBuild.h` is shared
+by every build: native object-layout offsets, our own patch words and island
+code, and the reserved branch-island ranges. A value moves into `Build` when a
+build needs a different one.
 
-The runtime still checks the ARM64 UUID before installing native hooks, and each
-installer retains its instruction, resource-shape, branch-range, and zero-byte
-checks. Centralizing values does not expand the supported build. Compile-time
-checks reject overlapping, misaligned, empty, overflowing, or out-of-padding
-island reservations; a synthetic guard test includes negative cases. Native
-fixtures keep independent layouts/expected instructions to catch drift.
+The player launcher accepts any listed SHA-256 and names every supported
+version when it refuses one; the source-tree Python helper reads the same list.
+At load, Root looks up the running executable's ARM64 UUID among the builds and
+selects that build (`BG3MFXBuild::Select`) before any feature installs; native
+code reads its values through `BG3MFXBuild::Active()`, which stops the process
+if no build was selected. An executable with another UUID gets no native
+features.
+
+Each installer still checks its instructions, resource shapes, branch ranges
+and zero island bytes before writing. A build's table must match its
+`BG3MFX_SUPPORTED_BUILDS` entry (a compile-time check), and a list of the wrong
+length in a build file does not compile. Compile-time checks also reject
+overlapping, misaligned, empty, overflowing, or out-of-padding island
+reservations; a synthetic guard test includes negative cases. The SSAO blur
+and draw distance fixtures check their patch words against every build.
 
 ## Code map
 
@@ -487,7 +500,7 @@ only for a feature that adds options to it (metal-hud, metalfx).
   vtable at activation only once a list is registered.
   It also lets features override a stage class's `Load`, `Unload`, `Submit` or
   `StartRecording` (`BG3MFXOverrideStageMethod`) by replacing the entry in that
-  class's vtable at activation, after checking it against `SupportedBuild.h`
+  class's vtable at activation, after checking it against the active build
   (`CustomRenderStages::StageMethods`).
 - `src/features/custom-pipeline-bundles/`: the pieces of BG3 pipelines a
   pipeline record (op 0x2b) carries. `PipelineRecord.h` reads and writes a

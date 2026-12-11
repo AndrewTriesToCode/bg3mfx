@@ -28,7 +28,9 @@
 // slot 6 with them. With no G-buffer normal (Bink videos), SetTextureSafe
 // binds BG3's transparent default texture and the shader drops the normal
 // offset.
-namespace Native = BG3MFXBuild::Shadows;
+// This build's Shadows values (BG3MFXBuild::Build); Root selects the build
+// before any feature installs.
+static const BG3MFXBuild::Build::ShadowsSites &Native() { return BG3MFXBuild::Active().Shadows; }
 namespace Layout = BG3MFXBuild::Shadows::Layout;
 
 namespace {
@@ -163,7 +165,7 @@ void startRecordingHook(void *stage) {
         void *list = static_cast<char *>(stage) + Layout::List;
         void *sceneGraph = read<void *>(read<void *>(stage, Layout::SceneGraphOwner), 0);
         TextureBindingInfo normal{};
-        getTextureSRV(&normal, sceneGraph, Native::GBuffer0, -1, 0);
+        getTextureSRV(&normal, sceneGraph, BG3MFXBuild::Shadows::GBuffer0, -1, 0);
         setTextureSafe(list, FragmentTexture6, &normal);
     }
     originalStartRecording(stage);
@@ -172,16 +174,16 @@ void startRecordingHook(void *stage) {
 }
 
 BOOL BG3MFXInstallShadowMask(const BG3MFXFeatureContext &context, NSError **error) {
-    getTextureSRV = reinterpret_cast<GetTextureSRV>(Native::GetTextureSRV + context.slide);
-    setTextureSafe = reinterpret_cast<SetTextureSafe>(Native::SetTextureSafe + context.slide);
+    getTextureSRV = reinterpret_cast<GetTextureSRV>(Native().GetTextureSRV + context.slide);
+    setTextureSafe = reinterpret_cast<SetTextureSafe>(Native().SetTextureSafe + context.slide);
     // The overrides apply when custom-render-stages activates; until Load makes
     // the clones, StartRecording only forwards.
     static const char *const feature = "improved-shadows";
-    return BG3MFXOverrideStageMethod(Native::StageType, BG3MFXStageMethod::Load, feature,
+    return BG3MFXOverrideStageMethod(BG3MFXBuild::Shadows::StageType, BG3MFXStageMethod::Load, feature,
                (void *)loadHook, reinterpret_cast<void **>(&originalLoad), error) &&
-        BG3MFXOverrideStageMethod(Native::StageType, BG3MFXStageMethod::Unload, feature,
+        BG3MFXOverrideStageMethod(BG3MFXBuild::Shadows::StageType, BG3MFXStageMethod::Unload, feature,
             (void *)unloadHook, reinterpret_cast<void **>(&originalUnload), error) &&
-        BG3MFXOverrideStageMethod(Native::StageType, BG3MFXStageMethod::StartRecording, feature,
+        BG3MFXOverrideStageMethod(BG3MFXBuild::Shadows::StageType, BG3MFXStageMethod::StartRecording, feature,
             (void *)startRecordingHook, reinterpret_cast<void **>(&originalStartRecording), error);
 }
 

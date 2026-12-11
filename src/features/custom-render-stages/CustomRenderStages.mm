@@ -22,7 +22,9 @@
 // activation, after every feature's install) and never change afterwards, so
 // the hot path takes no locks. The replacement Span points straight into lists[], which
 // is safe only because of that.
-namespace Native = BG3MFXBuild::CustomRenderStages;
+// This build's CustomRenderStages values (BG3MFXBuild::Build); Root selects the build
+// before any feature installs.
+static const BG3MFXBuild::Build::CustomRenderStagesSites &Native() { return BG3MFXBuild::Active().CustomRenderStages; }
 namespace Layout = BG3MFXBuild::CustomRenderStages::Layout;
 
 namespace {
@@ -33,15 +35,22 @@ using AddSpan = void (*)(void *app, void *view, const Span *span);
 // BG3's seven packs. A span is one of them only if it starts at that pack's
 // address in the running executable and has its length; see identify.
 enum Pack : int { FullScreen, Shadow, First, EarlyVtResolve, Second, Third, Additional, PackCount, Unknown = -1 };
-struct PackInfo { const char *name; uintptr_t address; const uint8_t *bytes; size_t count; };
+// address: the pack's field in the build's CustomRenderStages values.
+using Sites = BG3MFXBuild::Build::CustomRenderStagesSites;
+struct PackInfo {
+    const char *name;
+    uintptr_t Sites::*address;
+    const uint8_t *bytes;
+    size_t count;
+};
 const PackInfo packInfo[PackCount] = {
-    {"FullScreen", Native::FullScreenPack, BG3MFXStagePack::FullScreen, sizeof BG3MFXStagePack::FullScreen},
-    {"Shadow", Native::ShadowPack, BG3MFXStagePack::Shadow, sizeof BG3MFXStagePack::Shadow},
-    {"First", Native::FirstPack, BG3MFXStagePack::First, sizeof BG3MFXStagePack::First},
-    {"EarlyVtResolve", Native::EarlyVtResolvePack, BG3MFXStagePack::EarlyVtResolve, sizeof BG3MFXStagePack::EarlyVtResolve},
-    {"Second", Native::SecondPack, BG3MFXStagePack::Second, sizeof BG3MFXStagePack::Second},
-    {"Third", Native::ThirdPack, BG3MFXStagePack::Third, sizeof BG3MFXStagePack::Third},
-    {"Additional", Native::AdditionalPack, BG3MFXStagePack::Additional, sizeof BG3MFXStagePack::Additional},
+    {"FullScreen", &Sites::FullScreenPack, BG3MFXStagePack::FullScreen, sizeof BG3MFXStagePack::FullScreen},
+    {"Shadow", &Sites::ShadowPack, BG3MFXStagePack::Shadow, sizeof BG3MFXStagePack::Shadow},
+    {"First", &Sites::FirstPack, BG3MFXStagePack::First, sizeof BG3MFXStagePack::First},
+    {"EarlyVtResolve", &Sites::EarlyVtResolvePack, BG3MFXStagePack::EarlyVtResolve, sizeof BG3MFXStagePack::EarlyVtResolve},
+    {"Second", &Sites::SecondPack, BG3MFXStagePack::Second, sizeof BG3MFXStagePack::Second},
+    {"Third", &Sites::ThirdPack, BG3MFXStagePack::Third, sizeof BG3MFXStagePack::Third},
+    {"Additional", &Sites::AdditionalPack, BG3MFXStagePack::Additional, sizeof BG3MFXStagePack::Additional},
 };
 const char *const kindNames[BG3MFXViewKindCount] = {"game", "player", "fullscreen", "offscreen"};
 
@@ -202,15 +211,15 @@ BOOL BG3MFXStageListRequested(void) {
 namespace {
 struct Override {
     std::string feature;
-    const Native::StageMethodSlot *slot;
+    const BG3MFXBuild::CustomRenderStages::StageMethodSlot *slot;
     void *replacement;
     void **original;
 };
 std::vector<Override> overrides;
 bool methodsPatched;
 
-const Native::StageMethodSlot *findSlot(uint8_t type, uint8_t method) {
-    for (const auto &slot : Native::StageMethods)
+const BG3MFXBuild::CustomRenderStages::StageMethodSlot *findSlot(uint8_t type, uint8_t method) {
+    for (const auto &slot : Native().StageMethods)
         if (slot.type == type && slot.slot == method) return &slot;
     return nullptr;
 }
@@ -224,7 +233,7 @@ BOOL BG3MFXOverrideStageMethod(uint8_t type, BG3MFXStageMethod method, const cha
     };
     if (methodsPatched) return fail(@"Stage methods must be overridden before custom-render-stages activates.");
     if (!feature || !*feature || !replacement || !original) return fail(@"A stage method override needs a feature, a replacement and a place for BG3's method.");
-    const Native::StageMethodSlot *slot = findSlot(type, uint8_t(method));
+    const BG3MFXBuild::CustomRenderStages::StageMethodSlot *slot = findSlot(type, uint8_t(method));
     if (!slot) return fail([NSString stringWithFormat:@"Method %u of stage type 0x%02x can't be overridden on this build.", unsigned(method), type]);
     for (const Override &o : overrides)
         if (o.slot == slot)
@@ -269,12 +278,12 @@ BOOL installShim(intptr_t slide, NSError **error) {
     if (installed) return YES;
     // The caller has checked the executable UUID; also check App's vtable
     // and every pack before changing anything.
-    void **slot = reinterpret_cast<void **>(Native::AppAddSpanSlot + slide);
-    if (*reinterpret_cast<uintptr_t *>(Native::AppInitSlot + slide) != uintptr_t(Native::AppInit + slide) ||
-        reinterpret_cast<uintptr_t>(*slot) != uintptr_t(Native::AddSpan + slide))
+    void **slot = reinterpret_cast<void **>(Native().AppAddSpanSlot + slide);
+    if (*reinterpret_cast<uintptr_t *>(Native().AppInitSlot + slide) != uintptr_t(Native().AppInit + slide) ||
+        reinterpret_cast<uintptr_t>(*slot) != uintptr_t(Native().AddSpan + slide))
         return fail(@"Unsupported native frame-stage setup.");
     for (int i = 0; i < PackCount; ++i) {
-        packs[i] = reinterpret_cast<const uint8_t *>(packInfo[i].address + slide);
+        packs[i] = reinterpret_cast<const uint8_t *>(Native().*packInfo[i].address + slide);
         if (memcmp(packs[i], packInfo[i].bytes, packInfo[i].count) != 0) return fail(@"Unsupported native frame-stage packs.");
     }
     // Only App's vtable is patched: App is the BaseApp subclass BG3 runs, and

@@ -48,10 +48,11 @@
 - Do not distribute BG3 executables, extracted game assets, or user
   credentials. Modified shaders are acceptable. Local captures and downloaded references stay in ignored
   `build/`.
-- When updating the supported Steam build or native menu or renderer offsets,
+- When adding a supported Steam build or changing native menu or renderer offsets,
   use the executable validation in step 1 of [Releasing](docs/dev/development.md#releasing).
-  See [SupportedBuild.h](src/common/native/SupportedBuild.h) for the current game
-  version, executable SHA-256, ARM64 UUID, and native addresses.
+  See [SupportedBuild.h](src/common/native/SupportedBuild.h) for the supported game
+  versions, executable SHA-256s and ARM64 UUIDs, and `src/common/native/builds/`
+  for each build's native addresses.
 - Read [architecture](docs/dev/architecture.md) when planning implementations.
 - Keep feature test lightweight. Any probing or testing needed to determine development issues should be ephemerial or in the build directory.
 - Try to build new features taking advantage of other existing features such as custom-render-stages. If a new feature has functionality that might be useful to other existing or future features ask the user if it should be factored out into its own feature.

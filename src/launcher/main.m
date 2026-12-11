@@ -21,10 +21,11 @@ static NSString *const LauncherBundleID = @"io.github.andrewtriestocode.bg3mfx";
 static NSString *const GameBundleID = @"com.larian.bg3";
 static NSString *const SteamBundleID = @"com.valvesoftware.steam";
 static NSString *const SteamAppID = @"1086940";
-// The supported Steam build uses a universal executable. The runtime's
-// native hooks are specific to this build.
-static NSString *const SupportedSHA256 = @BG3MFX_SUPPORTED_SHA256;
-static NSString *const SupportedVersion = @BG3MFX_SUPPORTED_VERSION;
+// The supported Steam builds, each a universal executable identified by its
+// SHA-256. The runtime's native hooks are specific to these builds.
+#define BG3MFX_SUPPORTED_SHA256_ITEM(version, sha256, uuid) @sha256,
+static NSArray<NSString *> *supportedSHA256s(void) { return @[BG3MFX_SUPPORTED_BUILDS(BG3MFX_SUPPORTED_SHA256_ITEM)]; }
+static NSString *supportedVersions(void) { return @(BG3MFX_SUPPORTED_VERSIONS); }
 static NSString *const RememberedGameKey = @"GamePath";
 static NSString *const OfferedAppKey = @"OfferedApp";
 static NSString *const AppName = @"BG3MFX";
@@ -208,14 +209,14 @@ static int launch(NSString *appOverride, BOOL dryRun) {
         return 1;
     }
     NSString *executable = gameExecutable(app);
-    NSString *expected = dryRun && NSProcessInfo.processInfo.environment[@"BG3MFX_TEST_SUPPORTED_SHA256"]
-        ? NSProcessInfo.processInfo.environment[@"BG3MFX_TEST_SUPPORTED_SHA256"] : SupportedSHA256;
+    NSString *testSHA256 = dryRun ? NSProcessInfo.processInfo.environment[@"BG3MFX_TEST_SUPPORTED_SHA256"] : nil;
+    NSArray<NSString *> *expected = testSHA256 ? @[testSHA256] : supportedSHA256s();
     say([NSString stringWithFormat:@"Game: %@ (version %@)", app, gameVersion(app)]);
     NSString *digest = executable ? sha256(executable) : nil;
-    if (![digest isEqualToString:expected]) {
+    if (!digest || ![expected containsObject:digest]) {
         NSString *detail = [NSString stringWithFormat:
-            @"This copy is version %@. BG3MFX %s supports version %@. A game update usually needs a BG3MFX update.",
-            gameVersion(app), BG3MFX_VERSION, SupportedVersion];
+            @"This copy is version %@. BG3MFX %s supports versions %@. A game update usually needs a BG3MFX update.",
+            gameVersion(app), BG3MFX_VERSION, supportedVersions()];
         if (appMode) {
             if (tell(@"This version of Baldur's Gate 3 isn't supported yet.", detail, @[@"Play Without MetalFX", @"Cancel"]) == 0 && !dryRun)
                 playWithoutMetalFX();
@@ -383,8 +384,8 @@ static void usage(void) {
            "  --game PATH            Use this Baldur's Gate 3.app\n"
            "  --dry-run              Check everything, but don't start the game\n\n"
            "Steam must be running (bg3mfx starts it if needed). Choose MetalFX options in\n"
-           "the game under Options > Video. Supported game version: %s.\n",
-           BG3MFX_VERSION, SupportedVersion.UTF8String);
+           "the game under Options > Video. Supported game versions: %s.\n",
+           BG3MFX_VERSION, BG3MFX_SUPPORTED_VERSIONS);
 }
 
 int main(int argc, const char *argv[]) {

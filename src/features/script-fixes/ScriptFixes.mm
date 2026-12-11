@@ -10,7 +10,9 @@
 // Two entry hooks patch BG3's scripts and AI data as the game reads them
 // (ScriptFixes.h): lua_load for Thoth scripts, the FileReader constructor
 // for AI archetypes. Nothing on disk changes.
-namespace Native = BG3MFXBuild::ScriptFixes;
+// This build's ScriptFixes values (BG3MFXBuild::Build); Root selects the build
+// before any feature installs.
+static const BG3MFXBuild::Build::ScriptFixesSites &Native() { return BG3MFXBuild::Active().ScriptFixes; }
 namespace Layout = BG3MFXBuild::ScriptFixes::Layout;
 namespace Fixes = BG3MFXScriptFixes;
 
@@ -88,14 +90,14 @@ BOOL installScriptFixes(const BG3MFXFeatureContext &context, NSError **error) {
     originalReaderInit = reinterpret_cast<ReaderInit>(readerIsland + BG3MFXEntryOriginalOffset);
     // Both entries are checked before either is hooked, so an unsupported
     // build leaves both unhooked.
-    if (*reinterpret_cast<const uint32_t *>(Native::FileReaderInit + context.slide) != Native::FileReaderInitFirst)
+    if (*reinterpret_cast<const uint32_t *>(Native().FileReaderInit + context.slide) != Native().FileReaderInitFirst)
         return fail(@"file reading", "unsupported first instruction");
-    if (*reinterpret_cast<const uint32_t *>(Native::LuaLoad + context.slide) != Native::LuaLoadFirst)
+    if (*reinterpret_cast<const uint32_t *>(Native().LuaLoad + context.slide) != Native().LuaLoadFirst)
         return fail(@"script loading", "unsupported first instruction");
-    if (const char *failure = BG3MFXHookEntry(Native::FileReaderInit + context.slide, Native::FileReaderInitFirst,
+    if (const char *failure = BG3MFXHookEntry(Native().FileReaderInit + context.slide, Native().FileReaderInitFirst,
                                               readerIsland, reinterpret_cast<void *>(readerInitHook)))
         return fail(@"file reading", failure);
-    if (const char *failure = BG3MFXHookEntry(Native::LuaLoad + context.slide, Native::LuaLoadFirst, loadIsland,
+    if (const char *failure = BG3MFXHookEntry(Native().LuaLoad + context.slide, Native().LuaLoadFirst, loadIsland,
                                               reinterpret_cast<void *>(loadHook)))
         return fail(@"script loading", failure);
     return YES;

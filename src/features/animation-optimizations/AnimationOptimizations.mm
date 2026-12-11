@@ -13,7 +13,9 @@
 // from GrannyKernels.h that computes the same bits. Functions Granny calls
 // through its writable function pointers are swapped there; the others are
 // entered through a jump over their first four instructions.
-namespace Native = BG3MFXBuild::Animation;
+// This build's Animation values (BG3MFXBuild::Build); Root selects the build
+// before any feature installs.
+static const BG3MFXBuild::Build::AnimationSites &Native() { return BG3MFXBuild::Active().Animation; }
 
 namespace {
 void multiply4x3(float *d, const float *a, const float *b) { BG3MFXGranny::Multiply4x3(d, a, b); }
@@ -63,36 +65,36 @@ BOOL BG3MFXInstallAnimationOptimizations(intptr_t slide, NSError **error) {
     // Root has already checked the executable UUID; also check every pointer,
     // entry and the curve decoder's table.
     const Slot slots[] = {
-        {Native::Multiply4x3Slot, Native::Multiply4x3Generic, hook(&multiply4x3)},
-        {Native::Multiply4x3TransposeSlot, Native::Multiply4x3TransposeGeneric, hook(&multiply4x3Transpose)},
-        {Native::FullWorldPoseSlot, Native::FullWorldPoseGeneric, hook(&buildFullWorldPoseOnly)},
-        {Native::CompositeTransposeSlot, Native::CompositeTransposeGeneric, hook(&buildCompositeTranspose)},
+        {Native().Multiply4x3Slot, Native().Multiply4x3Generic, hook(&multiply4x3)},
+        {Native().Multiply4x3TransposeSlot, Native().Multiply4x3TransposeGeneric, hook(&multiply4x3Transpose)},
+        {Native().FullWorldPoseSlot, Native().FullWorldPoseGeneric, hook(&buildFullWorldPoseOnly)},
+        {Native().CompositeTransposeSlot, Native().CompositeTransposeGeneric, hook(&buildCompositeTranspose)},
     };
     for (const Slot &slot : slots)
         if (reinterpret_cast<std::atomic<uintptr_t> *>(slot.address + slide)->load() != slot.original + slide)
             return fail(@"Unsupported Granny matrix functions.");
-    if (memcmp(reinterpret_cast<const void *>(Native::ScaleOffsetTable + slide), BG3MFXGranny::ScaleOffsetTableBits,
+    if (memcmp(reinterpret_cast<const void *>(Native().ScaleOffsetTable + slide), BG3MFXGranny::ScaleOffsetTableBits,
                sizeof BG3MFXGranny::ScaleOffsetTableBits) != 0)
         return fail(@"Unsupported Granny curve table.");
-    const auto *identity = reinterpret_cast<const float *>(Native::IdentityTable + slide);
+    const auto *identity = reinterpret_cast<const float *>(Native().IdentityTable + slide);
     for (int i = 0; i < 256; ++i)
         if (identity[i] != static_cast<float>(i)) return fail(@"Unsupported Granny curve table.");
     const Entry entries[] = {
-        {Native::MatrixEqualsQuaternion3x3, Native::MatrixEqualsQuaternion3x3Entry, hook(&matrixEqualsQuaternion3x3)},
-        {Native::CurveExtractKnotValuesD4nK16uC15u, Native::CurveExtractEntry, hook(&curveExtract)},
-        {Native::CurveExtractKnotValuesD4nK8uC7u, Native::CurveD4nK8uC7uEntry, hook(&curveExtractD4nK8uC7u)},
-        {Native::CurveExtractKnotValuesD3K8uC8u, Native::Frame0x80Entry, hook(&curveExtractD3K8uC8u)},
-        {Native::FindKnotU8, Native::FindKnotEntry, hook(&findKnotU8)},
-        {Native::FindKnotU16, Native::FindKnotEntry, hook(&findKnotU16)},
-        {Native::FindKnotU32, Native::FindKnotEntry, hook(&findKnotU32)},
-        {Native::Normalize4, Native::Normalize4Entry, hook(&normalize4)},
-        {Native::NormalizeWithTest4, Native::NormalizeWithTest4Entry, hook(&normalizeWithTest4)},
-        {Native::QuadraticCoefficients, Native::QuadraticCoefficientsEntry, hook(&quadraticCoefficients)},
-        {Native::SampleBSpline2x4n, Native::SampleBSplineEntry, hook(&sampleBSpline2x4n)},
-        {Native::SampleBSpline2x3, Native::SampleBSplineEntry, hook(&sampleBSpline2x3)},
-        {Native::MatrixMultiply3x3, Native::MatrixMultiply3x3Entry, hook(&matrixMultiply3x3)},
-        {Native::BuildCompositeTransform4x4, Native::BuildCompositeTransform4x4Entry, hook(&buildCompositeTransform4x4)},
-        {Native::BuildIndexedCompositeBufferTransposed, Native::Frame0x80Entry, hook(&buildIndexedCompositeBufferTransposed)},
+        {Native().MatrixEqualsQuaternion3x3, Native().MatrixEqualsQuaternion3x3Entry, hook(&matrixEqualsQuaternion3x3)},
+        {Native().CurveExtractKnotValuesD4nK16uC15u, Native().CurveExtractEntry, hook(&curveExtract)},
+        {Native().CurveExtractKnotValuesD4nK8uC7u, Native().CurveD4nK8uC7uEntry, hook(&curveExtractD4nK8uC7u)},
+        {Native().CurveExtractKnotValuesD3K8uC8u, Native().Frame0x80Entry, hook(&curveExtractD3K8uC8u)},
+        {Native().FindKnotU8, Native().FindKnotEntry, hook(&findKnotU8)},
+        {Native().FindKnotU16, Native().FindKnotEntry, hook(&findKnotU16)},
+        {Native().FindKnotU32, Native().FindKnotEntry, hook(&findKnotU32)},
+        {Native().Normalize4, Native().Normalize4Entry, hook(&normalize4)},
+        {Native().NormalizeWithTest4, Native().NormalizeWithTest4Entry, hook(&normalizeWithTest4)},
+        {Native().QuadraticCoefficients, Native().QuadraticCoefficientsEntry, hook(&quadraticCoefficients)},
+        {Native().SampleBSpline2x4n, Native().SampleBSplineEntry, hook(&sampleBSpline2x4n)},
+        {Native().SampleBSpline2x3, Native().SampleBSplineEntry, hook(&sampleBSpline2x3)},
+        {Native().MatrixMultiply3x3, Native().MatrixMultiply3x3Entry, hook(&matrixMultiply3x3)},
+        {Native().BuildCompositeTransform4x4, Native().BuildCompositeTransform4x4Entry, hook(&buildCompositeTransform4x4)},
+        {Native().BuildIndexedCompositeBufferTransposed, Native().Frame0x80Entry, hook(&buildIndexedCompositeBufferTransposed)},
     };
     std::vector<std::pair<uintptr_t, size_t>> ranges;
     for (const Entry &entry : entries) {

@@ -23,7 +23,7 @@ class LaunchTests(unittest.TestCase):
                 patch.object(bg3mfx, "bundle", return_value=(Path("/test/BG3.app"), {}, executable)), \
                 patch.object(bg3mfx, "require_stopped"), \
                 patch.object(bg3mfx, "metal_hud_preference", return_value=hud), \
-                patch.object(bg3mfx, "digest", return_value=executable_hash or bg3mfx.SUPPORTED_EXECUTABLE_SHA256), \
+                patch.object(bg3mfx, "digest", return_value=executable_hash or next(iter(bg3mfx.SUPPORTED_BUILDS))), \
                 patch.object(Path, "is_file", return_value=True), \
                 patch.object(bg3mfx, "run_streaming", return_value=subprocess.CompletedProcess([], returncode)) as run, \
                 contextlib.redirect_stdout(io.StringIO()):

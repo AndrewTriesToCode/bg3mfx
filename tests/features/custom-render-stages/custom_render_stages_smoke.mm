@@ -40,6 +40,8 @@ BOOL set(BG3MFXViewKind kind, const char *feature, const std::vector<uint8_t> &c
 
 int main() {
     @autoreleasepool {
+        // Root selects the running build; the stand-ins follow the newest.
+        BG3MFXBuild::Select(BG3MFXBuild::Builds[0]);
         for (int i = 0; i < PackCount; ++i) {
             storage[i].assign(packInfo[i].bytes, packInfo[i].bytes + packInfo[i].count);
             packs[i] = storage[i].data();
@@ -120,9 +122,9 @@ int main() {
         void **vtables = static_cast<void **>(mmap(nullptr, 2 * vm_page_size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0));
         check(vtables != MAP_FAILED, "vtable pages");
         const intptr_t slide = reinterpret_cast<intptr_t>(vtables) - intptr_t(vtableBase);
-        auto entryOf = [&](const Native::StageMethodSlot &s) { return reinterpret_cast<void **>(s.entry + slide); };
-        auto methodOf = [&](const Native::StageMethodSlot &s) { return reinterpret_cast<void *>(s.method + slide); };
-        for (const auto &s : Native::StageMethods) {
+        auto entryOf = [&](const BG3MFXBuild::CustomRenderStages::StageMethodSlot &s) { return reinterpret_cast<void **>(s.entry + slide); };
+        auto methodOf = [&](const BG3MFXBuild::CustomRenderStages::StageMethodSlot &s) { return reinterpret_cast<void *>(s.method + slide); };
+        for (const auto &s : Native().StageMethods) {
             check(s.entry - vtableBase + 8 <= 2 * vm_page_size, "stand-in vtables cover every entry");
             *entryOf(s) = methodOf(s);
         }
@@ -143,7 +145,7 @@ int main() {
         check(override(0x03, BG3MFXStageMethod::Unload, "test", &shadowUnload, &shadowOriginal), "CascadedShadowMaskStage::Unload");
 
         // An entry that isn't BG3's method stops every override.
-        const Native::StageMethodSlot &deferredSlot = *findSlot(0x0b, 3), &shadowSlot = *findSlot(0x03, 4);
+        const BG3MFXBuild::CustomRenderStages::StageMethodSlot &deferredSlot = *findSlot(0x0b, 3), &shadowSlot = *findSlot(0x03, 4);
         bool restoredPage = false;
         check(BG3MFXPatchPointer(entryOf(shadowSlot), &unused, &restoredPage), "stand-in entry changed");
         check(!patchStageMethods(slide, nullptr), "unexpected entry rejected");
@@ -153,7 +155,7 @@ int main() {
         check(patchStageMethods(slide, nullptr), "overrides patched");
         check(*entryOf(deferredSlot) == &deferredLoad && *entryOf(shadowSlot) == &shadowUnload, "entries replaced");
         check(deferredOriginal == methodOf(deferredSlot) && shadowOriginal == methodOf(shadowSlot), "BG3's methods handed back");
-        const Native::StageMethodSlot &submitSlot = *findSlot(0x0b, 5);
+        const BG3MFXBuild::CustomRenderStages::StageMethodSlot &submitSlot = *findSlot(0x0b, 5);
         check(*entryOf(submitSlot) == methodOf(submitSlot), "other entries untouched");
         address = reinterpret_cast<vm_address_t>(vtables); size = 0; infoCount = VM_REGION_BASIC_INFO_COUNT_64;
         check(vm_region_64(mach_task_self(), &address, &size, VM_REGION_BASIC_INFO_64, reinterpret_cast<vm_region_info_t>(&info), &infoCount, &object) == KERN_SUCCESS &&

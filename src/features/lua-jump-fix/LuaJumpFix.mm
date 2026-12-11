@@ -13,15 +13,11 @@
 // City (docs/dev/performance.md). POSIX Lua uses _setjmp/_longjmp, which skip them; Lua
 // never changes either, so behavior is unchanged. Each call is redirected
 // through a tail-jump island, so the stub's caller and return address match.
-namespace Native = BG3MFXBuild::Lua;
+// This build's Lua values (BG3MFXBuild::Build); Root selects the build
+// before any feature installs.
+static const BG3MFXBuild::Build::LuaSites &Native() { return BG3MFXBuild::Active().Lua; }
 
 namespace {
-// `bl _longjmp` in luaD_throw and `bl _setjmp` in
-// luaD_rawrunprotected.
-const uintptr_t longjmpSite = Native::LongjmpCall, setjmpSite = Native::SetjmpCall;
-// Sequences around each call: `add x0, x8, #0x8; mov w1, #0x1` and
-// `add x0, x8, #0x8`.
-const uint32_t longjmpBefore[] = {0x91002100, 0x52800021}, setjmpBefore = 0x91002100;
 const size_t islandOffset = BG3MFXBuild::Islands::Lua.offset, islandBytes = BG3MFXBuild::Islands::Lua.bytes;
 }
 
@@ -31,11 +27,14 @@ BOOL BG3MFXInstallLuaJumpFix(intptr_t slide, NSError **error) {
         return NO;
     };
     // Root has already checked the executable UUID; also check both calls.
-    uintptr_t throwCall = longjmpSite + slide, protectCall = setjmpSite + slide;
+    // `bl _longjmp` in luaD_throw and `bl _setjmp` in luaD_rawrunprotected, each
+    // checked with the instructions before it.
+    const auto &native = Native();
+    uintptr_t throwCall = native.LongjmpCall + slide, protectCall = native.SetjmpCall + slide;
     const auto *throwWords = reinterpret_cast<const uint32_t *>(throwCall - 8);
     const auto *protectWords = reinterpret_cast<const uint32_t *>(protectCall - 4);
-    if (memcmp(throwWords, longjmpBefore, sizeof longjmpBefore) != 0 || throwWords[2] != Native::LongjmpInstruction ||
-        protectWords[0] != setjmpBefore || protectWords[1] != Native::SetjmpInstruction)
+    if (memcmp(throwWords, native.LongjmpBefore, sizeof native.LongjmpBefore) != 0 || throwWords[2] != native.LongjmpInstruction ||
+        protectWords[0] != native.SetjmpBefore || protectWords[1] != native.SetjmpInstruction)
         return fail(@"Unsupported Lua error handling.");
     // The islands follow the Temporal jitter islands in the zero header padding.
     uintptr_t island = BG3MFXBuild::HeaderPadding + slide + islandOffset;

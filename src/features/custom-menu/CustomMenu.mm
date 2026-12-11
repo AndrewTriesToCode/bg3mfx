@@ -9,7 +9,9 @@
 #include <atomic>
 #include <cstring>
 
-namespace Native = BG3MFXBuild::Menu;
+// This build's Menu values (BG3MFXBuild::Build); Root selects the build
+// before any feature installs.
+static const BG3MFXBuild::Build::MenuSites &Native() { return BG3MFXBuild::Active().Menu; }
 namespace Layout = BG3MFXBuild::Menu::Layout;
 
 namespace {
@@ -85,8 +87,8 @@ BOOL installCustomMenu(const BG3MFXFeatureContext &context, NSError **) {
 const char *const customMenuRequires[] = {"metal-hooks", nullptr};
 // After every feature's install: patch the Video options manager's callbacks.
 BOOL activateCustomMenu(const BG3MFXFeatureContext &, NSError **error) {
-    void **table = at<void **>(Native::Callbacks);
-    if (table[Layout::InitSlot] != at<void *>(Native::Init) || table[Layout::ApplyComboSlot] != at<void *>(Native::ApplyCombo)) {
+    void **table = at<void **>(Native().Callbacks);
+    if (table[Layout::InitSlot] != at<void *>(Native().Init) || table[Layout::ApplyComboSlot] != at<void *>(Native().ApplyCombo)) {
         errorOut(error, @"The Video menu callback was already modified.");
         return NO;
     }
@@ -109,25 +111,25 @@ BG3MFX_FEATURE(customMenu, {"custom-menu", customMenuRequires, true, installCust
 // AddTranslatedString returns its nontrivial TextHandle through explicit argument 0,
 // consumes argument 2, and takes StringView in registers 3/4.
 BOOL BG3MFXMenuMakeText(BG3MFXMenuText &result, const char *identifier, const char *literal) {
-    void *repository = *at<void **>(Native::TranslationRepository);
+    void *repository = *at<void **>(Native().TranslationRepository);
     if (!repository) return NO;
     void *map = field<void *>(repository, Layout::TranslationMap);
     if (!map) return NO;
     TextHandle input{}, output{};
     View idView{identifier, static_cast<uint32_t>(strlen(identifier)), 0};
-    at<void (*)(TextHandle *, const View *, uint16_t)>(Native::MakeHandle)(&input, &idView, 1);
-    at<void (*)(TextHandle *, void *, TextHandle *, const char *, uint32_t, void *, uint32_t)>(Native::AddTranslatedString)
+    at<void (*)(TextHandle *, const View *, uint16_t)>(Native().MakeHandle)(&input, &idView, 1);
+    at<void (*)(TextHandle *, void *, TextHandle *, const char *, uint32_t, void *, uint32_t)>(Native().AddTranslatedString)
         (&output, repository, &input, literal, static_cast<uint32_t>(strlen(literal)), map, 0);
-    at<void (*)(Text *, const TextHandle *)>(Native::MakeText)(&text(result), &output);
+    at<void (*)(Text *, const TextHandle *)>(Native().MakeText)(&text(result), &output);
     // A text that fails its check is still constructed and must be destroyed.
     result.constructed = true;
-    at<void (*)(TextHandle *)>(Native::DestroyHandle)(&output);
-    View resolved = at<View (*)(const Text *, uint32_t, uint32_t)>(Native::ResolveText)(&text(result), 0, 0);
+    at<void (*)(TextHandle *)>(Native().DestroyHandle)(&output);
+    View resolved = at<View (*)(const Text *, uint32_t, uint32_t)>(Native().ResolveText)(&text(result), 0, 0);
     return resolved.size == strlen(literal) && resolved.data && memcmp(resolved.data, literal, resolved.size) == 0;
 }
 void BG3MFXMenuDestroyText(BG3MFXMenuText &t) {
     if (!t.constructed) return;
-    at<void (*)(Text *)>(Native::DestroyText)(&text(t));
+    at<void (*)(Text *)>(Native().DestroyText)(&text(t));
     t = BG3MFXMenuText{};
 }
 
@@ -187,7 +189,7 @@ void *BG3MFXMenuItemManager(void *item) { return field<void *>(item, Layout::Cap
 // at +0x38; only its Call is replaced.
 void *BG3MFXMenuAddTickBox(void *manager, uint16_t id, const BG3MFXMenuText &name, const BG3MFXMenuText &description,
                            bool value, BG3MFXMenuCallback changed) {
-    void *item = at<void *(*)(void *, uint16_t, const Text *, const Text *, bool)>(Native::AddTickBox)
+    void *item = at<void *(*)(void *, uint16_t, const Text *, const Text *, bool)>(Native().AddTickBox)
         (manager, id, &text(name), &text(description), value);
     if (item) BG3MFXMenuSetSelectionCallback(item, changed);
     return item;
@@ -200,14 +202,14 @@ void BG3MFXMenuShowTickBoxValue(void *item, bool value) {
 }
 void *BG3MFXMenuAddSlider(void *manager, uint16_t id, const BG3MFXMenuText &name, const BG3MFXMenuText &description,
                           float value, float lowest, float highest, BG3MFXMenuCallback changed) {
-    void *item = at<void *(*)(void *, uint16_t, const Text *, const Text *, float, float, float, bool)>(Native::AddSlider)
+    void *item = at<void *(*)(void *, uint16_t, const Text *, const Text *, float, float, float, bool)>(Native().AddSlider)
         (manager, id, &text(name), &text(description), value, lowest, highest, true);
     if (item) BG3MFXMenuSetSelectionCallback(item, changed);
     return item;
 }
 void *BG3MFXMenuAddCombo(void *manager, uint16_t id, const BG3MFXMenuText &name, const BG3MFXMenuText &description,
                          BG3MFXMenuCallback changed) {
-    void *item = at<void *(*)(void *, uint16_t, const Text *, const Text *)>(Native::AddCombo)
+    void *item = at<void *(*)(void *, uint16_t, const Text *, const Text *)>(Native().AddCombo)
         (manager, id, &text(name), &text(description));
     if (item) BG3MFXMenuSetSelectionCallback(item, changed);
     return item;
@@ -231,12 +233,12 @@ NSArray<NSNumber *> *BG3MFXMenuComboValues(void *combo) {
 NSString *BG3MFXMenuComboLabel(void *combo, size_t index) {
     char *array = field<char *>(combo, Layout::ComboItems);
     if (!array || index >= field<uint32_t>(combo, Layout::ComboCount)) return nil;
-    View label = at<View (*)(const void *, uint32_t, uint32_t)>(Native::ResolveText)(array + index * Layout::ComboItemStride, 0, 0);
+    View label = at<View (*)(const void *, uint32_t, uint32_t)>(Native().ResolveText)(array + index * Layout::ComboItemStride, 0, 0);
     if (!label.data || label.size >= 256) return nil;
     return [[NSString alloc] initWithBytes:label.data length:label.size encoding:NSUTF8StringEncoding];
 }
 void BG3MFXMenuAppendComboValue(void *combo, int value, const BG3MFXMenuText &name, const BG3MFXMenuText &description) {
-    at<void (*)(void *, int, const Text *, const Text *)>(Native::AppendComboValue)(combo, value, &text(name), &text(description));
+    at<void (*)(void *, int, const Text *, const Text *)>(Native().AppendComboValue)(combo, value, &text(name), &text(description));
 }
 void BG3MFXMenuComboItemsChanged(void *combo) { notify(combo, Layout::ComboItemsObservers, Layout::ComboItemsObserverCount); }
 int BG3MFXMenuComboSelection(const void *combo) { return field<int32_t>(combo, Layout::ComboSelection); }

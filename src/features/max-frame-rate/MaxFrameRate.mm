@@ -222,7 +222,7 @@ void menuBuilt(void *manager) {
 }
 BOOL installMaxFrameRate(const BG3MFXFeatureContext &context, NSError **) {
     snapChecked.store([NSUserDefaults.standardUserDefaults boolForKey:snapPreference]);
-    settingsGlobal = BG3MFXBuild::Temporal::Settings + context.slide;
+    settingsGlobal = BG3MFXBuild::Active().Temporal.Settings + context.slide;
     if (!BG3MFXMetalHooksFilterPresentDuration(presentDuration)) return NO;
     BG3MFXMenuOnBuilt(menuBuilt);
     BG3MFXMenuWrapApplyCombo(applyCombo);

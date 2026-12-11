@@ -93,11 +93,16 @@ build/bin/bg3mfx --dry-run`.
 
 ## Releasing
 
-1. Update `src/common/native/SupportedBuild.h` only after validating a new Steam
-   executable: version, universal-executable SHA-256, ARM64 UUID, feature
-   addresses/layouts, and island reservations. Revalidate each installer's
-   instruction guards and the independent native fixtures as part of that update.
-   The player launcher, runtime, and Python helper consume this one manifest.
+1. To support a new Steam executable, add it rather than replace the current
+   one: copy the newest `src/common/native/builds/<version>.h` to the new
+   version, set its version, universal-executable SHA-256 and ARM64 UUID, and
+   update every address and original word that moved, after validating each
+   against the new executable. Add it to `BG3MFX_SUPPORTED_BUILDS` (newest
+   first) and to `BG3MFXBuild::Builds` in `SupportedBuild.h`. If a layout or
+   another shared value differs in the new build, move it into `Build`.
+   Revalidate each installer's guards and the native fixtures. Drop a build by
+   removing its file and entries. The player launcher, runtime, and Python
+   helper consume this one manifest.
 2. Tag `vX.Y.Z` and push it.
 3. `tools/release/update-formula.sh X.Y.Z ../homebrew-brews/Formula/bg3mfx.rb`, then
    commit and push the tap. `packaging/homebrew/bg3mfx.rb` is the template.

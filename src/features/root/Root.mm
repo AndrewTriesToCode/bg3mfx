@@ -122,7 +122,8 @@ std::vector<Entry> run(std::vector<const BG3MFXFeature *> features, const BG3MFX
 }
 
 #ifndef BG3MFX_ROOT_NO_START
-// Whether this process runs BG3's supported executable, and its slide.
+// Whether this process runs one of BG3's supported executables; if so,
+// selects its build and returns its slide.
 bool supportedBuild(intptr_t &slide, NSString *__strong &reason) {
     if (![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"com.larian.bg3"]) { reason = @"Not running in BG3."; return false; }
     for (uint32_t i = 0; i < _dyld_image_count(); ++i) {
@@ -133,10 +134,10 @@ bool supportedBuild(intptr_t &slide, NSString *__strong &reason) {
         const load_command *command = reinterpret_cast<const load_command *>(header + 1);
         for (uint32_t c = 0; c < header->ncmds; ++c) {
             if (command->cmd == LC_UUID) {
-                unsigned char expected[16];
-                [[[NSUUID alloc] initWithUUIDString:@BG3MFX_SUPPORTED_ARM64_UUID] getUUIDBytes:expected];
-                const unsigned char *uuid = reinterpret_cast<const uuid_command *>(command)->uuid;
-                if (memcmp(uuid, expected, 16) != 0) break;
+                NSUUID *uuid = [[NSUUID alloc] initWithUUIDBytes:reinterpret_cast<const uuid_command *>(command)->uuid];
+                const BG3MFXBuild::Build *build = BG3MFXBuild::Find(uuid.UUIDString.UTF8String);
+                if (!build) break;
+                BG3MFXBuild::Select(build);
                 slide = _dyld_get_image_vmaddr_slide(i);
                 return true;
             }
@@ -144,7 +145,8 @@ bool supportedBuild(intptr_t &slide, NSString *__strong &reason) {
         }
         break;
     }
-    reason = @"This BG3 build is not supported (BG3MFX supports the ARM64 Steam build " BG3MFX_SUPPORTED_VERSION ").";
+    reason = [NSString stringWithFormat:@"This BG3 build is not supported (BG3MFX supports the ARM64 Steam builds %s).",
+        BG3MFXBuild::SupportedVersions];
     return false;
 }
 

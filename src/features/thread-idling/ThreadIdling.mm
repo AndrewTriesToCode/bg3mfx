@@ -21,21 +21,20 @@
 //   server's tick needs about 9 ms of its 33 ms.
 // Workers and the scheduler now sleep at once: in an uncapped CPU-bound sweep,
 // 50 us worker or 101 us scheduler polls cost CPU without measurable fps.
-namespace Native = BG3MFXBuild::ThreadIdling;
+// This build's ThreadIdling values (BG3MFXBuild::Build); Root selects the build
+// before any feature installs.
+static const BG3MFXBuild::Build::ThreadIdlingSites &Native() { return BG3MFXBuild::Active().ThreadIdling; }
 
 namespace {
-// BG3 4.1.1.7631656.
 // WorkerThreadWorker::DoWork, after a scan finds no job: `ldr x9, [x19, #0x28]`
-// loads the spin budget in us (500 with more than 3 cores) compared with the
-// time since the worker woke. Replaced by `mov x9, #budget` (0: sleep at once).
-const uintptr_t workerBudget = Native::WorkerBudget;
-const uint32_t workerBudgetLoad = 0xf9401669, workerBudgetMov = 0xd2800009;
+// (Native().WorkerBudget) loads the spin budget in us (500 with more than 3
+// cores) compared with the time since the worker woke. Replaced by `mov x9,
+// #budget` (0: sleep at once).
+const uint32_t workerBudgetMov = 0xd2800009;
 // WorkerThreadScheduler::DoWork, twice: `mov w9, #0x8a87; movk w9, #0x1, lsl
 // #16`, the 100999 ns yield window. Replaced by the chosen window (0: `mov w9,
 // #0; nop`).
-const uintptr_t schedulerWindows[2] = {Native::SchedulerWindowFirst, Native::SchedulerWindowSecond};
-const uint32_t schedulerWindow[2] = {0x529150e9, 0x72a00029}, schedulerWindowMov = 0x52800009,
-    schedulerWindowMovk = 0x72a00009, nop = 0xd503201f;
+const uint32_t schedulerWindowMov = 0x52800009, schedulerWindowMovk = 0x72a00009, nop = 0xd503201f;
 // CapFrame, with more than 1 ms left, steals and runs a queued job or, when
 // none is queued, `bl pthread_yield_np`; it re-checks the time every 0.5 ms and
 // spins the last 1 ms. The yield becomes a 250 us sleep, so job stealing (which
@@ -44,8 +43,6 @@ const uint32_t schedulerWindow[2] = {0x529150e9, 0x72a00029}, schedulerWindowMov
 // deadline, so the tail spins only that margin. A poll of 0 sleeps there at
 // once. The wait target is the `csel x27, x8, xzr, gt` result (us from the
 // clock's start).
-const uintptr_t capIdleYield = Native::CapIdleYield, capTargetSelect = Native::CapTargetSelect;
-const uint32_t capIdleYieldCall = 0x944bed7f, capTargetSelectWord = 0x9a9fc11b;
 const uint64_t capTailUs = 1000;
 // WorkerThreadBatch::WaitForCompletion stays BG3's: its completion event holds
 // one semaphore that each blocking waiter resets, so sending helpers to its
@@ -61,12 +58,12 @@ uint64_t capPollTicks, capMarginTicks;
 // Called in place of CapFrame's idle yield with the clock and its wait target.
 void capIdle(const char *clock, int64_t targetUs) {
     uint64_t now = mach_absolute_time();
-    if (!*reinterpret_cast<const uint8_t *>(clock + Native::Layout::ClockStarted)) {
+    if (!*reinterpret_cast<const uint8_t *>(clock + BG3MFXBuild::ThreadIdling::Layout::ClockStarted)) {
         if (capPollTicks) mach_wait_until(now + capPollTicks);
         else pthread_yield_np();
         return;
     }
-    uint64_t deadline = *reinterpret_cast<const uint64_t *>(clock + Native::Layout::ClockStart) +
+    uint64_t deadline = *reinterpret_cast<const uint64_t *>(clock + BG3MFXBuild::ThreadIdling::Layout::ClockStart) +
         static_cast<uint64_t>(targetUs) * usTicks;
     // Another poll step, while CapFrame would still check for jobs after it.
     if (capPollTicks && static_cast<int64_t>(deadline - now) > static_cast<int64_t>((capTailUs * usTicks) + capPollTicks)) {
@@ -101,13 +98,15 @@ BOOL BG3MFXInstallThreadIdling(intptr_t slide, NSError **error) {
     constexpr uint64_t capPollUs = 250;
     // Root has already checked the executable UUID; also check every
     // instruction replaced or branched to.
-    uintptr_t worker = workerBudget + slide, idle = capIdleYield + slide;
-    if (*reinterpret_cast<const uint32_t *>(worker) != workerBudgetLoad) return fail(@"Unsupported worker idle loop.");
+    const auto &native = Native();
+    const uintptr_t schedulerWindows[2] = {native.SchedulerWindowFirst, native.SchedulerWindowSecond};
+    uintptr_t worker = native.WorkerBudget + slide, idle = native.CapIdleYield + slide;
+    if (*reinterpret_cast<const uint32_t *>(worker) != native.WorkerBudgetLoad) return fail(@"Unsupported worker idle loop.");
     for (uintptr_t site : schedulerWindows)
-        if (memcmp(reinterpret_cast<const void *>(site + slide), schedulerWindow, sizeof schedulerWindow) != 0)
+        if (memcmp(reinterpret_cast<const void *>(site + slide), native.SchedulerWindow, sizeof native.SchedulerWindow) != 0)
             return fail(@"Unsupported scheduler idle loop.");
-    if (*reinterpret_cast<const uint32_t *>(idle) != capIdleYieldCall ||
-        *reinterpret_cast<const uint32_t *>(capTargetSelect + slide) != capTargetSelectWord)
+    if (*reinterpret_cast<const uint32_t *>(idle) != native.CapIdleYieldCall ||
+        *reinterpret_cast<const uint32_t *>(native.CapTargetSelect + slide) != native.CapTargetSelectWord)
         return fail(@"Unsupported frame limiter.");
     uintptr_t idleIsland = BG3MFXBuild::HeaderPadding + slide + idleIslandOffset;
     if (!zero(idleIsland, idleIslandBytes)) return fail(@"Thread idling island space is in use.");

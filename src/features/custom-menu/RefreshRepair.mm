@@ -28,7 +28,7 @@ double repairDuration(double duration) {
 }
 
 bool BG3MFXInstallRefreshRepair(intptr_t slide) {
-    settingsGlobal = BG3MFXBuild::Temporal::Settings + slide;
+    settingsGlobal = BG3MFXBuild::Active().Temporal.Settings + slide;
     if (!BG3MFXMetalHooksFilterPresentDuration(repairDuration)) return false;
     BG3MFXScreenTimingStart();
     return true;

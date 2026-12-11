@@ -12,7 +12,7 @@
 // then a bind record. BG3's op 0x08 record resolves the slot at replay, so
 // both passes get the second write; the island's op 0x07 record keeps the
 // slot of its own write. Also checks the patched words against the original
-// branch. Synthetic, CPU only.
+// branch in every supported build. Synthetic, CPU only.
 namespace Native = BG3MFXBuild::SSAOBlur;
 
 extern "C" void *BG3MFXTestSSAOBlurIsland(void *cb, void *record, const void *code);
@@ -48,10 +48,13 @@ void *recordBuffer(const Record &record) {
 int main() {
     int failures = 0;
     // The patch changes only the op and the record's buffer store.
-    if (Native::BindOriginal[Native::OpWord] != 0x52800115 || Native::BindOriginal[Native::BufferWord] != 0xf9000414 ||
-        Native::BindOriginal[11] != 0x39000015 || Native::OpPatched != (0x52800015u | 7u << 5)) {
-        std::printf("SSAO blur patch words don't match the branch they patch.\n");
-        ++failures;
+    for (const BG3MFXBuild::Build *build : BG3MFXBuild::Builds) {
+        const uint32_t *original = build->SSAOBlur.BindOriginal;
+        if (original[Native::OpWord] != 0x52800115 || original[Native::BufferWord] != 0xf9000414 ||
+            original[11] != 0x39000015 || Native::OpPatched != (0x52800015u | 7u << 5)) {
+            std::printf("SSAO blur patch words don't match BG3 %s's branch they patch.\n", build->Version);
+            ++failures;
+        }
     }
     uint32_t *jit = static_cast<uint32_t *>(mmap(nullptr, 0x4000, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0));
     if (jit == MAP_FAILED) { std::fprintf(stderr, "Could not map executable memory.\n"); return 1; }

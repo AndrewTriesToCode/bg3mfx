@@ -9,12 +9,14 @@ CXX = xcrun clang++
 CPPFLAGS = -Isrc
 CXXFLAGS = $(CPPFLAGS) -std=c++17 -fobjc-arc -O2 -Wall -Wextra -mmacosx-version-min=26.0
 FRAMEWORKS = -framework Foundation -framework Metal -framework MetalFX -framework AppKit -framework QuartzCore
+# The supported builds: the shared header and each build's values.
+SUPPORTED_BUILD = src/common/native/SupportedBuild.h $(wildcard src/common/native/builds/*.h)
 
 .PHONY: hook-overhead all install test test-python clean clean-evidence
 # The runtime players use, and bg3mfx, its launcher, with BG3MFX.app's icon.
 all: $(BIN_DIR)/libBG3MetalFX.dylib $(BIN_DIR)/bg3mfx $(BIN_DIR)/BG3MFX.icns
 
-$(BIN_DIR)/bg3mfx: src/launcher/main.m src/common/native/SupportedBuild.h | $(BIN_DIR)
+$(BIN_DIR)/bg3mfx: src/launcher/main.m $(SUPPORTED_BUILD) | $(BIN_DIR)
 	xcrun clang $(CPPFLAGS) -fobjc-arc -O2 -Wall -Wextra -mmacosx-version-min=26.0 -DBG3MFX_VERSION=\"$(VERSION)\" $< \
 		-framework AppKit -framework UniformTypeIdentifiers -o $@
 
@@ -54,7 +56,7 @@ $(BIN_DIR)/temporal-quality-smoke: tests/features/metalfx/temporal-upscaling/tem
 $(BIN_DIR)/metal4-bridge-smoke: tests/common/metal4_bridge_smoke.mm src/common/gpu/MetalFXPipeline.mm src/common/gpu/GPUResources.mm src/common/gpu/MetalFXPipeline.h src/common/gpu/GPUResources.h | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) $< src/common/gpu/MetalFXPipeline.mm src/common/gpu/GPUResources.mm $(FRAMEWORKS) -o $@
 
-$(BIN_DIR)/temporal-jitter-smoke: tests/features/metalfx/temporal-upscaling/temporal_jitter_smoke.mm tests/features/metalfx/temporal-upscaling/temporal_jitter_wrappers.S src/features/metalfx/temporal-upscaling/TemporalJitter.mm src/features/metalfx/temporal-upscaling/TemporalJitter.S src/features/metalfx/ultra-performance/UltraPerformance.h src/common/native/CodePatch.mm src/common/native/CodePatch.h src/features/metalfx/MetalFX.h src/common/native/SupportedBuild.h src/common/Feature.h src/common/Notice.h | $(BIN_DIR)
+$(BIN_DIR)/temporal-jitter-smoke: tests/features/metalfx/temporal-upscaling/temporal_jitter_smoke.mm tests/features/metalfx/temporal-upscaling/temporal_jitter_wrappers.S src/features/metalfx/temporal-upscaling/TemporalJitter.mm src/features/metalfx/temporal-upscaling/TemporalJitter.S src/features/metalfx/ultra-performance/UltraPerformance.h src/common/native/CodePatch.mm src/common/native/CodePatch.h src/features/metalfx/MetalFX.h $(SUPPORTED_BUILD) src/common/Feature.h src/common/Notice.h | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) tests/features/metalfx/temporal-upscaling/temporal_jitter_smoke.mm src/features/metalfx/temporal-upscaling/TemporalJitter.S tests/features/metalfx/temporal-upscaling/temporal_jitter_wrappers.S -framework Foundation -o $@
 
 $(BIN_DIR)/cas-rule-smoke: tests/features/metalfx/cas-sharpening/cas_rule_smoke.mm src/features/metalfx/cas-sharpening/CASSharpening.h | $(BIN_DIR)
@@ -116,7 +118,7 @@ RUNTIME_SOURCES = \
 # after the other files' static initializers (dyld runs them in link order).
 
 RUNTIME_HEADERS = \
-	src/common/native/SupportedBuild.h \
+	$(SUPPORTED_BUILD) \
 	src/common/Feature.h \
 	src/common/Notice.h \
 	src/common/ScreenTiming.h \
@@ -237,7 +239,7 @@ $(BIN_DIR)/improved-shadows-smoke: tests/features/improved-shadows/improved_shad
 $(BIN_DIR)/improved-display-smoke: tests/features/improved-display/improved_display_smoke.mm src/features/improved-display/ImprovedDisplayShader.h | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) $< -framework Foundation -framework Metal -o $@
 
-$(BIN_DIR)/native-shadows-smoke: tests/features/improved-shadows/native_shadows_smoke.mm src/features/improved-shadows/ShadowMask.mm src/features/improved-shadows/ShadowMask.h src/features/improved-shadows/ImprovedShadowsShader.h src/features/custom-pipeline-bundles/CustomPipelineBundles.h src/features/custom-pipeline-bundles/PipelineRecord.h src/features/custom-render-stages/CustomRenderStages.h src/common/Feature.h src/common/native/SupportedBuild.h | $(BIN_DIR)
+$(BIN_DIR)/native-shadows-smoke: tests/features/improved-shadows/native_shadows_smoke.mm src/features/improved-shadows/ShadowMask.mm src/features/improved-shadows/ShadowMask.h src/features/improved-shadows/ImprovedShadowsShader.h src/features/custom-pipeline-bundles/CustomPipelineBundles.h src/features/custom-pipeline-bundles/PipelineRecord.h src/features/custom-render-stages/CustomRenderStages.h src/common/Feature.h $(SUPPORTED_BUILD) | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) $< -framework Foundation -framework Metal -o $@
 
 $(BIN_DIR)/point-light-shadow-fix-smoke: tests/features/improved-shadows/point_light_shadow_fix_smoke.mm src/features/improved-shadows/PointLightShadowFix.mm src/features/improved-shadows/PointLightShadowFix.h src/features/metal-hooks/MetalHooks.h src/common/Feature.h src/common/Notice.h | $(BIN_DIR)
@@ -259,26 +261,26 @@ $(BIN_DIR)/bind-filter-smoke: tests/features/metal-hooks/bind_filter_smoke.mm sr
 $(BIN_DIR)/root-smoke: tests/features/root/root_smoke.mm src/features/root/Root.mm src/common/Feature.h | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) $< -framework Foundation -o $@
 
-$(BIN_DIR)/custom-render-stages-smoke: tests/features/custom-render-stages/custom_render_stages_smoke.mm src/features/custom-render-stages/CustomRenderStages.mm src/features/custom-render-stages/CustomRenderStages.h src/common/Feature.h src/common/native/CodePatch.mm src/common/native/CodePatch.h src/common/native/SupportedBuild.h | $(BIN_DIR)
+$(BIN_DIR)/custom-render-stages-smoke: tests/features/custom-render-stages/custom_render_stages_smoke.mm src/features/custom-render-stages/CustomRenderStages.mm src/features/custom-render-stages/CustomRenderStages.h src/common/Feature.h src/common/native/CodePatch.mm src/common/native/CodePatch.h $(SUPPORTED_BUILD) | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) $< -framework Foundation -o $@
 
-$(BIN_DIR)/custom-pipeline-bundles-smoke: tests/features/custom-pipeline-bundles/custom_pipeline_bundles_smoke.mm src/features/custom-pipeline-bundles/CustomPipelineBundles.mm src/features/custom-pipeline-bundles/CustomPipelineBundles.h src/features/custom-pipeline-bundles/PipelineRecord.h src/common/native/CodePatch.mm src/common/Feature.h src/common/native/SupportedBuild.h | $(BIN_DIR)
+$(BIN_DIR)/custom-pipeline-bundles-smoke: tests/features/custom-pipeline-bundles/custom_pipeline_bundles_smoke.mm src/features/custom-pipeline-bundles/CustomPipelineBundles.mm src/features/custom-pipeline-bundles/CustomPipelineBundles.h src/features/custom-pipeline-bundles/PipelineRecord.h src/common/native/CodePatch.mm src/common/Feature.h $(SUPPORTED_BUILD) | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) $< -framework Foundation -framework Metal -o $@
 
-$(BIN_DIR)/duplicate-shadow-fix-smoke: tests/features/improved-shadows/duplicate_shadow_fix_smoke.mm src/features/improved-shadows/DuplicateShadowFix.mm src/features/improved-shadows/DuplicateShadowFix.h src/features/custom-render-stages/CustomRenderStages.mm src/features/custom-render-stages/CustomRenderStages.h src/common/Feature.h src/common/native/CodePatch.mm src/common/native/SupportedBuild.h | $(BIN_DIR)
+$(BIN_DIR)/duplicate-shadow-fix-smoke: tests/features/improved-shadows/duplicate_shadow_fix_smoke.mm src/features/improved-shadows/DuplicateShadowFix.mm src/features/improved-shadows/DuplicateShadowFix.h src/features/custom-render-stages/CustomRenderStages.mm src/features/custom-render-stages/CustomRenderStages.h src/common/Feature.h src/common/native/CodePatch.mm $(SUPPORTED_BUILD) | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) $< -framework Foundation -o $@
 
-$(BIN_DIR)/supported-build-smoke: tests/common/supported_build_smoke.cpp src/common/native/SupportedBuild.h | $(BIN_DIR)
+$(BIN_DIR)/supported-build-smoke: tests/common/supported_build_smoke.cpp $(SUPPORTED_BUILD) | $(BIN_DIR)
 	$(CXX) $(CPPFLAGS) -std=c++17 -O2 -Wall -Wextra $< -o $@
 
 
 $(BIN_DIR)/animation-optimizations-smoke: tests/features/animation-optimizations/animation_optimizations_smoke.cpp src/features/animation-optimizations/GrannyKernels.h | $(BIN_DIR)
 	$(CXX) $(CPPFLAGS) -std=c++17 -O2 -Wall -Wextra -arch arm64 $< -o $@
 
-$(BIN_DIR)/ssao-blur-fix-smoke: tests/features/ssao-blur-fix/ssao_blur_fix_smoke.cpp tests/features/ssao-blur-fix/ssao_blur_island_wrappers.S src/common/native/SupportedBuild.h | $(BIN_DIR)
+$(BIN_DIR)/ssao-blur-fix-smoke: tests/features/ssao-blur-fix/ssao_blur_fix_smoke.cpp tests/features/ssao-blur-fix/ssao_blur_island_wrappers.S $(SUPPORTED_BUILD) | $(BIN_DIR)
 	$(CXX) $(CPPFLAGS) -std=c++17 -O2 -Wall -Wextra -arch arm64 tests/features/ssao-blur-fix/ssao_blur_fix_smoke.cpp tests/features/ssao-blur-fix/ssao_blur_island_wrappers.S -o $@
 
-$(BIN_DIR)/improved-draw-distance-smoke: tests/features/improved-draw-distance/improved_draw_distance_smoke.cpp src/features/improved-draw-distance/ImprovedDrawDistance.h src/common/native/SupportedBuild.h | $(BIN_DIR)
+$(BIN_DIR)/improved-draw-distance-smoke: tests/features/improved-draw-distance/improved_draw_distance_smoke.cpp src/features/improved-draw-distance/ImprovedDrawDistance.h $(SUPPORTED_BUILD) | $(BIN_DIR)
 	$(CXX) $(CPPFLAGS) -std=c++17 -O2 -Wall -Wextra -arch arm64 $< -o $@
 
 $(BIN_DIR)/script-fixes-smoke: tests/features/script-fixes/script_fixes_smoke.mm src/features/script-fixes/ScriptFixes.h | $(BIN_DIR)

@@ -31,7 +31,9 @@
 // Blend states keep their settings in their entry (Metal makes blending part
 // of the pipeline), and rasterizer states are a malloc'd struct, so both are
 // read directly.
-namespace Native = BG3MFXBuild::CustomPipelineBundles;
+// This build's CustomPipelineBundles values (BG3MFXBuild::Build); Root selects the build
+// before any feature installs.
+static const BG3MFXBuild::Build::CustomPipelineBundlesSites &Native() { return BG3MFXBuild::Active().CustomPipelineBundles; }
 namespace Layout = BG3MFXBuild::CustomPipelineBundles::Layout;
 
 namespace {
@@ -204,7 +206,7 @@ BG3MFXProgramID BG3MFXCreateProgram(const char *baseBshd, const BG3MFXProgramSta
 
     const StringView name{baseBshd, uint32_t(strlen(baseBshd))};
     Path path;
-    makePath(&path, Native::EngineShaderRoot, *defaultShaderPath, &name);
+    makePath(&path, BG3MFXBuild::CustomPipelineBundles::EngineShaderRoot, *defaultShaderPath, &name);
     const uint64_t handle = createShader(&path);
     recordProgram(handle, &path);
     destroyPath(&path);
@@ -365,22 +367,22 @@ BOOL installCustomPipelineBundles(const BG3MFXFeatureContext &context, NSError *
     // The hooks call the originals as soon as they are patched in.
     createShader = reinterpret_cast<CreateShader>(shaderIsland + BG3MFXEntryOriginalOffset);
     createDepthState = reinterpret_cast<CreateDepthState>(depthIsland + BG3MFXEntryOriginalOffset);
-    if (!hookEntry(Native::CreateShader + slide, Native::CreateShaderFirst, shaderIsland,
+    if (!hookEntry(Native().CreateShader + slide, Native().CreateShaderFirst, shaderIsland,
                    reinterpret_cast<void *>(createShaderHook), @"program creation", error)) {
         createShader = nullptr, createDepthState = nullptr;
         return NO;
     }
-    if (!hookEntry(Native::CreateDepthState + slide, Native::CreateDepthStateFirst, depthIsland,
+    if (!hookEntry(Native().CreateDepthState + slide, Native().CreateDepthStateFirst, depthIsland,
                    reinterpret_cast<void *>(createDepthStateHook), @"depth-stencil state creation", error)) {
         createDepthState = nullptr;
         return NO;
     }
-    createBlendState = reinterpret_cast<CreateBlendState>(Native::CreateBlendState + slide);
-    createRasterizerState = reinterpret_cast<CreateRasterizerState>(Native::CreateRasterizerState + slide);
-    makePath = reinterpret_cast<MakePath>(Native::MakePath + slide);
-    destroyPath = reinterpret_cast<DestroyPath>(Native::DestroyPath + slide);
-    rendererData = reinterpret_cast<void *const *>(Native::RendererData + slide);
-    defaultShaderPath = reinterpret_cast<void *const *>(Native::DefaultShaderPath + slide);
+    createBlendState = reinterpret_cast<CreateBlendState>(Native().CreateBlendState + slide);
+    createRasterizerState = reinterpret_cast<CreateRasterizerState>(Native().CreateRasterizerState + slide);
+    makePath = reinterpret_cast<MakePath>(Native().MakePath + slide);
+    destroyPath = reinterpret_cast<DestroyPath>(Native().DestroyPath + slide);
+    rendererData = reinterpret_cast<void *const *>(Native().RendererData + slide);
+    defaultShaderPath = reinterpret_cast<void *const *>(Native().DefaultShaderPath + slide);
     return YES;
 }
 }

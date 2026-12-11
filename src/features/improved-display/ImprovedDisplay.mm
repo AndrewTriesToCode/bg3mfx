@@ -43,7 +43,9 @@
 //   HDR grading, peaking at the headroom). The choice is saved; until there
 //   is one, screens with any potential headroom get Improved HDR and others
 //   Improved SDR.
-namespace Native = BG3MFXBuild::ImprovedDisplay;
+// This build's ImprovedDisplay values (BG3MFXBuild::Build); Root selects the build
+// before any feature installs.
+static const BG3MFXBuild::Build::ImprovedDisplaySites &Native() { return BG3MFXBuild::Active().ImprovedDisplay; }
 
 namespace {
 using InitTsParams = void (*)(void *out, int hdr, float minNits, float mid, float maxNits, float a, float b);
@@ -133,7 +135,7 @@ struct HDRTone { float mid, maxNits; };
 HDRTone hdrTone(float contrast) {
     const float g = contrast > 0.1f ? contrast : 1.0f;
     void *settings = settingsGlobal ? *reinterpret_cast<void **>(settingsGlobal) : nullptr;
-    float paperWhite = settings ? *reinterpret_cast<const float *>(static_cast<const uint8_t *>(settings) + Native::Layout::SettingsPaperWhite) : 100.0f;
+    float paperWhite = settings ? *reinterpret_cast<const float *>(static_cast<const uint8_t *>(settings) + BG3MFXBuild::ImprovedDisplay::Layout::SettingsPaperWhite) : 100.0f;
     if (!(paperWhite >= 10.0f && paperWhite <= 1000.0f)) paperWhite = 100.0f;
     const float mid = std::fmax(200.0f * std::pow(8.0f / 200.0f, 1.0f / g), minimumMid);
     const float headroom = toneHeadroom.load(std::memory_order_relaxed);
@@ -448,14 +450,14 @@ BOOL installImprovedDisplay(const BG3MFXFeatureContext &context, NSError **error
     if (!supportedMethod(view, initSelector, initTypes) || !supportedMethod(view, stateSelector, stateTypes))
         return fail(@"BG3's render view methods are not the supported ones.");
     const intptr_t slide = context.slide;
-    settingsGlobal = BG3MFXBuild::Temporal::Settings + slide;
+    settingsGlobal = BG3MFXBuild::Active().Temporal.Settings + slide;
     // The calibration opens on paper white and contrast: its peak luminance
     // page sets a Max Nits the tone scale no longer uses.
-    const uintptr_t firstPhase = Native::CalibrationFirstPhase + slide;
-    if (*reinterpret_cast<const uint32_t *>(firstPhase) != Native::CalibrationFirstPhaseOriginal)
+    const uintptr_t firstPhase = Native().CalibrationFirstPhase + slide;
+    if (*reinterpret_cast<const uint32_t *>(firstPhase) != Native().CalibrationFirstPhaseOriginal)
         return fail(@"BG3's HDR calibration is not the supported one.");
     if (BG3MFXPatchCode({{firstPhase, 4}}, [&] {
-            *reinterpret_cast<uint32_t *>(firstPhase) = Native::CalibrationFirstPhasePatched;
+            *reinterpret_cast<uint32_t *>(firstPhase) = BG3MFXBuild::ImprovedDisplay::CalibrationFirstPhasePatched;
         }) == BG3MFXCodePatchResult::NotWritable)
         return fail(@"Could not make BG3's HDR calibration writable.");
     const uintptr_t islands = BG3MFXBuild::HeaderPadding + slide + BG3MFXBuild::Islands::ImprovedDisplay.offset;
@@ -463,10 +465,10 @@ BOOL installImprovedDisplay(const BG3MFXFeatureContext &context, NSError **error
     initTsParams = reinterpret_cast<InitTsParams>(tsIsland + BG3MFXEntryOriginalOffset);
     renderViewUpdate = reinterpret_cast<RenderViewUpdate>(updateIsland + BG3MFXEntryOriginalOffset);
     // The hooks pass BG3's values through until `active`.
-    if (const char *failure = BG3MFXHookEntry(Native::InitTsParams + slide, Native::InitTsParamsFirst, tsIsland,
+    if (const char *failure = BG3MFXHookEntry(Native().InitTsParams + slide, Native().InitTsParamsFirst, tsIsland,
                                               reinterpret_cast<void *>(initTsParamsHook)))
         return fail([NSString stringWithFormat:@"Could not hook BG3's tone scale: %s.", failure]);
-    if (const char *failure = BG3MFXHookEntry(Native::RenderViewUpdate + slide, Native::RenderViewUpdateFirst,
+    if (const char *failure = BG3MFXHookEntry(Native().RenderViewUpdate + slide, Native().RenderViewUpdateFirst,
                                               updateIsland, reinterpret_cast<void *>(renderViewUpdateHook)))
         return fail([NSString stringWithFormat:@"Could not hook BG3's render view update: %s.", failure]);
     if (!BG3MFXMetalHooksFilterRenderPipeline(filterPipeline) ||

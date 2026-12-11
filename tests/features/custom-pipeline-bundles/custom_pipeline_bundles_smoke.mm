@@ -136,7 +136,7 @@ void testPrograms(id<MTLDevice> metal, id<MTLLibrary> library) {
     const CFIndex baseRetains = CFGetRetainCount((__bridge CFTypeRef)baseFS);
     BG3MFXProgramID program = BG3MFXCreateProgram("DeferredDecal_ExtractNormal.bshd", {nil, cloneFS}, &error);
     check(program.valid() && program.handle == nextHandle, "create returns BG3's handle");
-    check(pathName == "DeferredDecal_ExtractNormal.bshd" && pathRoot == Native::EngineShaderRoot && pathPrefix == prefix,
+    check(pathName == "DeferredDecal_ExtractNormal.bshd" && pathRoot == BG3MFXBuild::CustomPipelineBundles::EngineShaderRoot && pathPrefix == prefix,
         "path built as LoadEngineShader builds it");
     check(pathsMade == 1 && pathsDestroyed == 1, "path destroyed");
     check(stageOf(index, Layout::Fragment) == (__bridge void *)cloneFS, "fragment replaced");
