@@ -43,7 +43,23 @@ BG3MFX mods Baldur's Gate 3 on Mac to improve performance and reduce power usage
 | **Improved Shadows** | Draws the sun's shadows once per frame instead of twice, replaces the sun shadow filter to fix dotted lines, diamond patches and dark slopes, and removes the black wedges that torches and other point lights throw around themselves. |
 | **Ambient Occlusion Blur Fix** | Fixes the game's ambient occlusion blur, which on Macs smooths only vertically, so it smooths horizontally too. |
 | **Improved Draw Distance** | Keeps small props such as lamps, sconces and clutter, and their shadows, drawn about twice as far away (up to about 85–95 m instead of 45–60 m), so they pop in less. Larger objects and level of detail are unchanged. |
-| **Improved Display** | Replaces the game's Windows-style HDR with macOS EDR. A Color Mode option (Options → Video) picks **Improved HDR**, with SDR's mid tones and color, P3 color and highlights up to your screen's real brightness headroom, **Vivid HDR**, the same with the game's stronger (about 1.4×) HDR colors, **Improved SDR**, the game's SDR image in accurate color without banding, or **Vivid SDR**, the same with those stronger colors. Your choice is saved; until you pick, screens with headroom get Improved HDR, including the Apple Studio Display and MacBook Air below full brightness. The launcher's HDR option no longer matters, and HDR calibration skips the peak-brightness step. |
+| **Improved Display** | Replaces the game's Windows-style HDR with macOS EDR, which uses your screen's real brightness headroom, and adds a Color Mode option with [four looks](#color-mode). |
+
+#### Color Mode
+
+Improved Display adds **Color Mode** to Options → Video:
+
+- **Improved SDR**: the game's SDR look, with accurate color and no banding.
+- **Vivid SDR**: Improved SDR with stronger color, as saturated as the game's
+  HDR (about 1.4×).
+- **Improved HDR**: SDR's mid tones and natural color, with P3 color and
+  highlights as bright as your screen allows.
+- **Vivid HDR**: Improved HDR with the game's stronger HDR color (about 1.4×).
+
+Your choice is saved. Until you pick, screens with brightness headroom use
+Improved HDR, including the Apple Studio Display and MacBook Air below full
+brightness, and others use Improved SDR. The launcher's HDR option no longer
+matters, and HDR calibration skips the peak-brightness step.
 
 ### CPU features
 

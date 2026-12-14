@@ -32,11 +32,23 @@ MacBook Air screens behave the same way. They are also P3 panels.
 through 0.9.1) picks the look. The page lists each mode with its description,
 as BG3's own Display Mode does:
 
+| Mode | BG3 path | Peak brightness | Saturation |
+| --- | --- | --- | --- |
+| **Improved SDR** | SDR | SDR white | SDR's |
+| **Vivid SDR** | SDR | SDR white | BG3 HDR's, about 1.4x SDR's |
+| **Improved HDR** | HDR | the screen's headroom | SDR's |
+| **Vivid HDR** | HDR | the screen's headroom | BG3 HDR's, about 1.4x SDR's |
+
 - **Improved SDR** is BG3's own SDR path: its SDR tone scale, colors and UI
   blend, so it looks like vanilla SDR. Two things change. Its BT.709 colors
   are shown as BT.709 (vanilla tags them Display P3, which stretches them on
   P3 screens), and it draws to a float drawable instead of an 8-bit one, so
   gradients do not band. It stays at SDR white, with no headroom.
+- **Vivid SDR** is Improved SDR with BG3's HDR saturation, about 1.4x SDR's:
+  the scene's chroma scaled by 1 ÷ 0.70 around its BT.709 luminance, the
+  inverse of Improved HDR's scale. Colors pushed past BT.709 stay in the
+  drawable, so a P3 screen shows them; channels are held within 0 and SDR
+  white. The UI keeps its colors.
 - **Improved HDR** is BG3's HDR image brought to SDR's middle: shadows and
   mid grey as in SDR, with deeper blacks and highlights up to the screen's
   current headroom, and SDR's saturation. It is meant for HDR screens.
@@ -44,11 +56,6 @@ as BG3's own Display Mode does:
   SDR's (vanilla HDR's colors). Its brightness and tone scale are Improved
   HDR's. BG3 grades HDR this saturated, but SDR is the color-accurate
   reference, so Improved HDR is the default.
-- **Vivid SDR** is Improved SDR with the same saturation: the scene's
-  chroma scaled by 1 ÷ 0.70 around its BT.709 luminance, the inverse of
-  Improved HDR's scale. Colors pushed past BT.709 stay in the drawable, so a
-  P3 screen shows them; channels are held within 0 and SDR white. The UI
-  keeps its colors.
 
 Until you pick a mode, BG3 uses Improved HDR where the window's screen
 reports any potential headroom (Apple's XDR screens report 16; many other
@@ -60,11 +67,12 @@ another screen. A mode you pick is saved and used on every later launch.
 
 Changing the mode takes effect at once; the display LUT rebuilds. BG3 builds
 the Video options for its current path when Options opens: Gamma calibration
-in Improved SDR, its HDR sliders and HDR calibration in Improved HDR. After a
+in the SDR modes, its HDR sliders and HDR calibration in the HDR modes. After a
 mode change they follow when Options is reopened. The Max Nits slider is
 dimmed, as the tone scale's peak is the screen's headroom.
 
-With this feature, on any screen:
+With this feature, on any screen (what follows about Improved SDR and
+Improved HDR holds for their Vivid modes too, except saturation):
 
 - **One tone map, to the real headroom.** BG3's own tone scale (ACES SSTS
   with ZCAM gamut mapping) is the only tone map. At the default settings the
@@ -122,7 +130,7 @@ With this feature, on any screen:
     and `kCGColorSpaceExtendedLinearITUR_2020`.
   - `updateHDRState:` (each frame, from `MetalRenderFrame::BeginFrame`, which
     stores the result in the frame) keeps that layer setup and returns YES
-    in Improved HDR and NO in Improved SDR, so BG3 takes its HDR or SDR path
+    in the HDR modes and NO in the SDR modes, so BG3 takes its HDR or SDR path
     from the next frame. It also reads the screen's
     `maximumExtendedDynamicRangeColorComponentValue` and whether the screen
     can show P3.
@@ -156,6 +164,9 @@ With this feature, on any screen:
   view's state-changed flag once per headroom or mode change. BG3 then calls every
   stage's `OnStateChanged`, as it does for a settings change, and
   `PostProcessStep_ComputeLUTs` rebuilds the display LUT.
+- **Color Mode menu** (custom-menu). The combo is added below Refresh Rate
+  when BG3 builds the Video options. `BG3MFXMenuShowComboItemDescriptions`
+  makes the page list each mode's name and description.
 - **Pipelines** (metal-hooks):
   - A render-pipeline filter changes every BGR10A2Unorm attachment (BG3's HDR
     drawable format) to RGBA16Float.
@@ -255,6 +266,9 @@ These runs logged no validation errors. One earlier run with Frame
 Generation on aborted under validation when its stand-in drawable wait
 timed out and BG3 drew to no target; that is a Frame Generation issue, not
 this feature's.
+
+In December 2026, on BG3 4.1.1.7854485, the author compared the Vivid modes
+with the Improved ones in the game (displayed, by eye), and they looked right.
 
 Cost, measured with GPU profiling of one captured frame per build of the same
 scene (M5 Pro, 2560×1440, Studio Display P3, so no sRGB compression):
