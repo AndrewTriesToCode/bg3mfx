@@ -240,6 +240,7 @@ NSString *BG3MFXMenuComboLabel(void *combo, size_t index) {
 void BG3MFXMenuAppendComboValue(void *combo, int value, const BG3MFXMenuText &name, const BG3MFXMenuText &description) {
     at<void (*)(void *, int, const Text *, const Text *)>(Native().AppendComboValue)(combo, value, &text(name), &text(description));
 }
+void BG3MFXMenuShowComboItemDescriptions(void *combo) { field<uint8_t>(combo, Layout::ComboShowsItemDescriptions) = 1; }
 void BG3MFXMenuComboItemsChanged(void *combo) { notify(combo, Layout::ComboItemsObservers, Layout::ComboItemsObserverCount); }
 int BG3MFXMenuComboSelection(const void *combo) { return field<int32_t>(combo, Layout::ComboSelection); }
 void BG3MFXMenuSetComboSelection(void *combo, int value) { field<int32_t>(combo, Layout::ComboSelection) = value; }

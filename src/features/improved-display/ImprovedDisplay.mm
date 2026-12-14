@@ -38,7 +38,7 @@
 //   launcher's HDR option on, BG3 builds the compositions and cursor for
 //   RGB10A2Unorm instead; those are retargeted too.
 // - BG3's HDR calibration skips its peak luminance page.
-// - A Display Mode combo in Video options picks the look: Improved SDR (BG3's
+// - A Color Mode combo in Video options picks the look: Improved SDR (BG3's
 //   SDR image in its own BT.709 colors, at SDR white), Improved HDR (BG3's
 //   HDR grading, peaking at the headroom, at SDR's saturation) or Vivid HDR
 //   (the same, at BG3's HDR saturation), or Vivid SDR (BG3's SDR image at
@@ -67,7 +67,7 @@ std::atomic<bool> compressToSRGB{false};
 // Set once every part is in place; until then the tone scale is BG3's.
 std::atomic<bool> active{false};
 
-// The Display Mode combo's values, the player's saved choice (or none), and
+// The Color Mode combo's values, the player's saved choice (or none), and
 // the look it resolves to. With no choice, the window's screen gets
 // Improved HDR where its potential headroom (fixed per screen and preset,
 // unlike the current headroom) is above 1: XDR screens, and others that
@@ -77,6 +77,7 @@ std::atomic<bool> active{false};
 enum Mode : int { None = -1, SDR = 0, HDR = 1, Vivid = 2, VividSDR = 3 };
 constexpr uint16_t modeID = 0x7f10, refreshRateID = 0x50, maxNitsID = 0x55;
 constexpr float hdrPotentialHeadroom = 1.01f;
+// Color Mode was called Display Mode through 0.9.1; the key keeps players' choices.
 NSString *const modePreference = @"BG3MFXDisplayModeChoice";
 std::atomic<int> modeChoice{None};
 std::atomic<float> potentialHeadroom{1.0f};
@@ -393,7 +394,7 @@ id substituteComposition(__unsafe_unretained id state) {
     return variant && variant != NSNull.null ? variant : state;
 }
 
-// The Display Mode combo, below Refresh Rate in Video options. It applies on
+// The Color Mode combo, below Refresh Rate in Video options. It applies on
 // selection; BG3's ApplyCombo does not see it.
 struct ModeText { const char *handle, *literal; };
 void modeChanged(void *, const void *item) {
@@ -419,37 +420,37 @@ void menuBuilt(void *manager) {
     // slider (100 to 4000) has no effect: the tone scale's peak is the headroom.
     if (void *maxNits = BG3MFXMenuFind(manager, -1, maxNitsID)) BG3MFXMenuSetEnabled(maxNits, false);
     BG3MFXMenuText name, description;
-    if (!makeTexts(name, description, {"h00000000g0000g0000g0000g00000000f020", "Display Mode"},
+    if (!makeTexts(name, description, {"h00000000g0000g0000g0000g00000000f020", "Color Mode"},
                    {"h00000000g0000g0000g0000g00000000f021",
-                    "Picks SDR or HDR output. Until you pick, HDR screens use HDR. "
-                    "Calibration options update when Options is reopened."})) {
-        BG3MFXMenuProblem(@"Could not register the Display Mode text.");
+                    "Until you pick, HDR screens use Improved HDR and others use Improved SDR."})) {
+        BG3MFXMenuProblem(@"Could not register the Color Mode text.");
         return;
     }
     void *combo = BG3MFXMenuAddCombo(manager, modeID, name, description, modeChanged);
     BG3MFXMenuDestroyText(name); BG3MFXMenuDestroyText(description);
     if (!combo) {
-        BG3MFXMenuProblem(@"Could not add the Display Mode option.");
+        BG3MFXMenuProblem(@"Could not add the Color Mode option.");
         return;
     }
     struct ModeItem { int value; ModeText name, description; };
     const ModeItem items[] = {
         {SDR, {"h00000000g0000g0000g0000g00000000f024", "Improved SDR"},
-         {"h00000000g0000g0000g0000g00000000f025", "The game's SDR image, with accurate color and smooth gradients."}},
+         {"h00000000g0000g0000g0000g00000000f025", "The game's SDR look, with accurate color and smooth gradients."}},
         {VividSDR, {"h00000000g0000g0000g0000g00000000f02a", "Vivid SDR"},
-         {"h00000000g0000g0000g0000g00000000f02b", "Improved SDR with the game's stronger HDR colors, about 1.4x as saturated."}},
+         {"h00000000g0000g0000g0000g00000000f02b", "Improved SDR with stronger color, as saturated as the game's HDR."}},
         {HDR, {"h00000000g0000g0000g0000g00000000f026", "Improved HDR"},
-         {"h00000000g0000g0000g0000g00000000f027", "The game's HDR image, using the screen's full brightness."}},
+         {"h00000000g0000g0000g0000g00000000f027", "SDR's natural color, with highlights as bright as your screen allows."}},
         {Vivid, {"h00000000g0000g0000g0000g00000000f028", "Vivid HDR"},
-         {"h00000000g0000g0000g0000g00000000f029", "Improved HDR with the game's stronger HDR colors, about 1.4x as saturated."}}};
+         {"h00000000g0000g0000g0000g00000000f029", "Improved HDR with the game's stronger HDR color."}}};
     for (const ModeItem &item : items) {
         if (!makeTexts(name, description, item.name, item.description)) {
-            BG3MFXMenuProblem(@"Could not register the Display Mode text.");
+            BG3MFXMenuProblem(@"Could not register the Color Mode text.");
             return;
         }
         BG3MFXMenuAppendComboValue(combo, item.value, name, description);
         BG3MFXMenuDestroyText(name); BG3MFXMenuDestroyText(description);
     }
+    BG3MFXMenuShowComboItemDescriptions(combo);
     BG3MFXMenuComboItemsChanged(combo);
     const int choice = modeChoice.load(std::memory_order_relaxed);
     BG3MFXMenuShowComboSelection(combo, validChoice(choice) ? choice : hdrLook.load(std::memory_order_relaxed) ? HDR : SDR);

@@ -53,8 +53,9 @@ screen reports the mode's rate, so it matches BG3's.
   options. Callbacks run in install order (requirements first, then by name).
 - `BG3MFXMenuWrapApplyCombo` wraps the manager's ApplyCombo; each wrapper calls
   the rest of the chain, BG3's own last.
-- Item calls add tick boxes and sliders, append combo values, move
-  and dim items, and replace selection callbacks. Each uses BG3's observed ARM64 ABI.
+- Item calls add tick boxes and sliders, append combo values, list a combo's
+  values with their descriptions (as BG3's Display Mode does), move and dim
+  items, and replace selection callbacks. Each uses BG3's observed ARM64 ABI.
 
 [`CustomMenu.mm`](CustomMenu.mm) patches the Video options manager's Init and
 ApplyCombo vtable slots at its activation. That runs after every install and

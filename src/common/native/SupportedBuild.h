@@ -213,6 +213,10 @@ inline constexpr size_t ComboItemValue = 0x20;
 inline constexpr size_t ComboItemsObservers = 0xa8;
 inline constexpr size_t ComboItemsObserverCount = 0xb4;
 inline constexpr size_t ComboSelection = 0xd0;
+// Whether the page lists each item's name and description below the option's
+// own (VMComboBoxSetting::ShowComboItemsDescriptions); InitOptions sets it on
+// Display Mode.
+inline constexpr size_t ComboShowsItemDescriptions = 0xd4;
 inline constexpr size_t SelectionCallback = 0x38;
 inline constexpr size_t SelectionObservers = 0xc0;
 inline constexpr size_t SelectionObserverCount = 0xcc;

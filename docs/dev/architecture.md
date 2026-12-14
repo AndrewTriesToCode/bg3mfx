@@ -560,7 +560,7 @@ only for a feature that adds options to it (metal-hud, metalfx).
   incompatible casters and rejected composites invalidate the pending sequence;
   driver recycling cannot match a previous recording at the same address.
 - `src/features/improved-display/`: Improved Display (`BG3MFX_FEATURE_IMPROVED_DISPLAY=1`,
-  requires metal-hooks and custom-menu; native). A Display Mode combo
+  requires metal-hooks and custom-menu; native). A Color Mode combo
   (Improved SDR, Vivid SDR, Improved HDR, Vivid HDR; saved; before a
   choice, Improved HDR where the screen reports any potential headroom)
   chooses BG3's SDR path or its HDR grading, at SDR's saturation or (Vivid)

@@ -77,6 +77,9 @@ void BG3MFXMenuShowSliderValue(void *item, float value);
 NSArray<NSNumber *> *BG3MFXMenuComboValues(void *combo);
 NSString *BG3MFXMenuComboLabel(void *combo, size_t index);
 void BG3MFXMenuAppendComboValue(void *combo, int value, const BG3MFXMenuText &name, const BG3MFXMenuText &description);
+// Lists each item's name, as a header, and its description below the option's
+// own description, as BG3's Display Mode does. Call it while the menu is built.
+void BG3MFXMenuShowComboItemDescriptions(void *combo);
 // After changing a combo's items, as RefreshUIUpscaleMode does.
 void BG3MFXMenuComboItemsChanged(void *combo);
 int BG3MFXMenuComboSelection(const void *combo);

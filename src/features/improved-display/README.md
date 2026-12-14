@@ -11,7 +11,7 @@ build.
 
 Improved Display replaces BG3's Windows-style HDR with macOS-style EDR. It
 also brings better color and brightness to screens that aren't sold as HDR.
-BG3's HDR option in the launcher is ignored: a Display Mode option picks
+BG3's HDR option in the launcher is ignored: a Color Mode option picks
 bg3mfx's SDR or HDR look instead.
 
 BG3's HDR is the Windows model. The game writes BT.2020 PQ in absolute nits,
@@ -28,7 +28,9 @@ aren't HDR displays still report headroom when their brightness is below
 maximum: an Apple Studio Display gave about 2x SDR white in testing, and
 MacBook Air screens behave the same way. They are also P3 panels.
 
-**Display Mode** (Options → Video, saved across launches) picks the look:
+**Color Mode** (Options → Video, saved across launches; called Display Mode
+through 0.9.1) picks the look. The page lists each mode with its description,
+as BG3's own Display Mode does:
 
 - **Improved SDR** is BG3's own SDR path: its SDR tone scale, colors and UI
   blend, so it looks like vanilla SDR. Two things change. Its BT.709 colors
@@ -245,7 +247,7 @@ record BG3's pipeline argument, not the bound substitute, so which variant
 reaches the GPU was judged by eye.
 
 On November 20 to 22, 2026, on a MacBook Pro XDR screen (displayed, Metal
-API validation on), the Display Mode menu with Improved SDR and Improved HDR
+API validation on), the Color Mode (then Display Mode) menu with Improved SDR and Improved HDR
 switched looks at once, Max Nits stayed dimmed, and a saved Improved SDR
 was used on the next launch. With mid grey held at 3 nits or more, low
 contrast in HDR calibration no longer turned the image red and purple.
