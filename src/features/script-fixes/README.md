@@ -15,8 +15,8 @@ memory as BG3 reads the file. Nothing on disk changes, and launching without
 bg3mfx gives BG3's original behavior.
 
 A file is patched only if its SHA-256 matches the version BG3 4.1.1.7631656
-ships. A file that another mod replaces, or any other version, loads
-unchanged. The first such file in a run is logged through `BG3MFXFail`
+and 4.1.1.7854485 ship; these files are the same in both. A file that another
+mod replaces, or any other version, loads unchanged. The first such file in a run is logged through `BG3MFXFail`
 (subsystem `com.bg3mfx`) and shows no dialog.
 
 ### Bug fixes

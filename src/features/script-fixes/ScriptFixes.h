@@ -1,9 +1,9 @@
 #pragma once
 // Script fixes: corrections to BG3's scripts and AI data, applied in memory as
 // the game reads them. A file named here is read whole and patched only if
-// its SHA-256 is the one BG3 4.1.1.7631656 ships: a mod's replacement, or any
-// other version, loads as it is. The edits are the whole of bg3mfx's change;
-// no game file is included.
+// its SHA-256 is the one BG3 4.1.1.7631656 and 4.1.1.7854485 ship (these files
+// are the same in both): a mod's replacement, or any other version, loads as
+// it is. The edits are the whole of bg3mfx's change; no game file is included.
 //
 // Two kinds of file, by how BG3 reads them:
 // - Script: Thoth helpers and the condition preprocessor, which BG3's Khonsu
