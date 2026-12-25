@@ -29,8 +29,16 @@ the project.
 ### Status, 2026-12-25
 
 - **Stage 0, static half: done.** BG3's job system can be intercepted if its
-  batch layout is kept ([details](#can-bg3s-job-system-be-intercepted)). The live
-  half needs a gameplay save.
+  batch layout is kept ([details](#can-bg3s-job-system-be-intercepted)).
+- **Stage 0, live half: one scene measured** ([results](#lower-city-stock-and-current-bg3mfx)).
+  Current BG3MFX already halves CPU energy per frame. About 0.37 cores still
+  spin, so the 0.3 core gate is met, but only just. The doors are not timed yet.
+- **Stage 2: prototyped, below the bar.** The new job system runs in BG3 and
+  removes all measured spin. Waking for every job showed no proven energy gain
+  ([first version](#job-system-prototype-in-bg3)). Waking fewer workers saves about
+  7 to 8% of CPU energy per frame over current BG3MFX
+  ([second version](#prototype-with-fewer-wake-ups)), less than the 10% set for
+  continuing. Recommendation: do not build it into the runtime.
 - **Stage 1: built and passing offline**, in
   [`src/features/main-loop/`](../../src/features/main-loop/README.md). In a
   synthetic model it used 38% fewer busy cores uncapped at the same frame rate
@@ -136,6 +144,130 @@ A 5.3 s System Trace of the background scene, in percent of each thread's time:
   was about 90% on them. The scenes differ, so this shows no cause, but it is
   why the gates below use energy per frame.
 
+### Lower City, stock and current BG3MFX
+
+Displayed gameplay on 2026-12-25, BG3 4.1.1.7854485: the statue square with a
+crowd, party idle, same save and camera. 1728 x 1080 borderless, Ultra, FSR 1.0
+Performance, TAA, triple-buffered VSync at 120 Hz, no frame cap, Metal HUD on.
+Runs in the order stock, BG3MFX, stock. Each row is 15 to 20 s without tracing.
+
+| Run | Frame rate | Busy cores | CPU power | CPU energy per frame |
+| --- | --- | --- | --- | --- |
+| Stock, run 1 (Game Mode off) | 106.2 fps | 7.4 | 23.5 W | 222 mJ |
+| Stock, run 2 (Game Mode on) | 102.3 fps | 7.1 | 22.6 W | 221 mJ |
+| BG3MFX, sample 1 (Game Mode on) | 120.0 fps, the display's limit | 4.1 | 13.5 W | 112 mJ |
+| BG3MFX, sample 2, same launch | 120.0 fps | 4.1 | 12.6 W | 105 mJ |
+| Stock, in the background | Not recorded | 4.1 | 15.9 W | |
+| BG3MFX, in the background | 29.9 fps | 1.2 | 3.9 W | |
+
+BG3MFX ran with MetalFX, Frame Generation, Improved Display, Improved Draw
+Distance and Max Frame Rate off, so these are all rendered frames. Its shadow and
+SSAO features were on and also change GPU work, so the frame rate gain is not
+only from the CPU features.
+
+Where the cores went, from a 4 s System Trace of each run. Tracing adds load, so
+use these for proportions:
+
+| Cores | Stock, run 1 | Stock, run 2 | BG3MFX |
+| --- | --- | --- | --- |
+| Working | 4.52 | 4.24 | 3.89 |
+| Spinning | 1.87 | 1.54 | 0.37 |
+| On locks | 1.41 | 1.13 | 0.02 |
+| Ready, waiting for a core | 0.22 | 0.38 | 0.53 |
+
+What this means for the plan:
+
+- The remaining spin is spread out: about 0.11 cores each in the scheduler
+  thread and the six high-priority workers together, 0.10 on Main, and the rest
+  on GameThread and ServerWorker. Removing all of it frees at most about 9% of
+  busy core time in this scene. The energy saving is not known.
+- The locks are no longer a target; `reduce-locking` has removed them.
+- The scheduler thread woke about 17,800 times a second and the workers about
+  21,500 in total. Direct wake-ups would remove the scheduler's share. The cost
+  of those wake-ups is not measured, and could be the larger part of the gain.
+- VSync held BG3MFX at 120 fps, so this does not show its CPU-bound limit.
+
+### Job system prototype in BG3
+
+A temporary library, loaded with current BG3MFX, that replaced BG3's job queues,
+worker and batch waits, the GameThread's event wait and `CapFrame`. BG3 kept its
+own threads, batches and events. Same scene and settings as above, 2026-12-25,
+launches in the order BG3MFX, prototype, BG3MFX, prototype:
+
+| Launch | Frame rate | Busy cores | CPU power | CPU energy per frame |
+| --- | --- | --- | --- | --- |
+| BG3MFX, launch 1 (Game Mode on) | 120.0, 120.0 fps | 4.1, 4.1 | 13.5, 12.6 W | 112, 105 mJ |
+| Prototype, launch 1 (Game Mode on) | 120.0, 120.0 fps | 3.8, 3.9 | 11.8, 11.9 W | 98, 99 mJ |
+| BG3MFX, launch 2 (Game Mode off) | 119.5 fps | 3.9 | 12.2 W | 102 mJ |
+| Prototype, launch 2 (Game Mode on) | 120.0, 120.0 fps | 3.9, 3.9 | 12.5, 12.7 W | 104, 106 mJ |
+
+Another sample from BG3MFX launch 2 is left out: its frame rate fell to 60 fps
+partway, for a reason not found (107 mJ over the whole sample). Prototype launch 1
+did not show BG3's mod notice, which the other prototype launch and BG3MFX
+launch 2 did; its open mod files were not checked.
+
+- **Energy: no proven gain.** The prototype averages about 5% less per frame, but
+  the ranges overlap and launches of the same build differ by as much.
+- **Background: no gain.** 2.8 to 3.8 W, against 3.8 to 4.1 W for BG3MFX. The
+  prototype's one low reading came as its CPU use rose, so it is not a saving.
+- **Spin: gone.** 0.00 cores in the traces, against 0.34 to 0.37 for BG3MFX.
+- **Wake-ups: moved, not removed.** The scheduler thread went from about 17,800 a
+  second to 0, but the high-priority workers rose from 21,000 to 24,000 to between
+  36,000 and 40,000. The totals for BG3's named threads are 44,000 to 49,000,
+  against 43,000 to 48,000.
+- **Stability:** two launches loaded the save, ran for several minutes and quit
+  normally. No lost wake-ups were seen. This is not the one-hour test.
+
+BG3 queues about 88,000 jobs a second here, and the prototype wakes a worker about
+35,000 times a second, or 290 times a frame. So the next gain, if there is one, is
+in waking fewer workers for short jobs, not in how a worker is woken.
+
+### Prototype with fewer wake-ups
+
+Two rules were added to the prototype, switchable while the game runs:
+
+- **Chain:** at most one worker wake-up in flight per group. The woken worker
+  takes a job and wakes the next worker only if jobs are still waiting.
+- **Linger:** chain, and one High worker polls for 10 or 50 us before it sleeps.
+
+Rules compared within one Lower City launch, 8 s samples in mixed order, all at
+120 fps:
+
+| Rule | Samples | CPU power | Worker wake-ups per second |
+| --- | --- | --- | --- |
+| Wake for every job | 3 | 12.1 to 12.3 W | About 36,000 |
+| Chain | 4 | 11.5 to 11.9 W | About 20,000 |
+| Chain, linger 10 us | 3 | 12.0 to 12.4 W | About 16,000 |
+| Chain, linger 50 us | 2 | 12.4 to 12.6 W | About 14,000 |
+
+Chain saves about 4% over waking for every job. Lingering wakes fewer workers but
+uses more power than chain alone.
+
+Chain against current BG3MFX, alternating launches in the order shown, all at an
+average of 120.0 fps. The first pair is 20 s per launch, the others 45 s:
+
+| Pair | Prototype | BG3MFX | Difference per frame |
+| --- | --- | --- | --- |
+| 1 (Game Mode on, off) | 11.55 W, 96 mJ | 12.93 W, 108 mJ | -11% |
+| 2 (Game Mode on, on) | 12.13 W, 101 mJ | 13.07 W, 109 mJ | -7% |
+| 3 (Game Mode on, on) | 12.27 W, 102 mJ | 13.31 W, 111 mJ | -8% |
+
+- **Energy: a repeatable gain of about 7 to 8%**, about 1 W of CPU power, in the
+  two pairs with Game Mode matched. This is below the 10% set for continuing.
+  Earlier BG3MFX launches ranged from 102 to 112 mJ, so compare only within pairs.
+- **CPU: 3.7 to 3.8 busy cores**, against 4.0 to 4.1. Spin stays at 0.00 cores,
+  against 0.37 for BG3MFX in pair 1.
+- **Wake-ups:** 23,000 a second on the High workers in a trace, about the same as
+  BG3MFX, and none on the scheduler thread, against 17,500.
+- **Background: no clear gain.** 3.5 to 3.6 W with chain, against 3.8 to 4.1 W for
+  BG3MFX in earlier launches; not compared in alternating launches.
+- **Open question:** in the third launch one wait for a batch lasted over a
+  second during play. It ended by itself and the frame rate stayed at 118 fps or
+  more. Its cause is not known. No missed jobs or events were counted.
+
+When measuring, wait about 20 s between quitting BG3 and launching it again. macOS
+ends Game Mode late, and after a quick relaunch it took it from the new game.
+
 ### Retained, October 2026, mostly on 4.1.1.7631656
 
 | Measurement | Result |
@@ -150,12 +282,14 @@ A 5.3 s System Trace of the background scene, in percent of each thread's time:
 
 ### Not measured
 
-- **Focused gameplay on this build.** The latest save needs three mods that are
-  missing or disabled. It was not loaded, to avoid saving over it without them.
+- The other test scenes: a 60 fps cap, Low uncapped, and a quiet area. They need
+  changes to the owner's video settings or another save.
+- 1% low frame rate and frame interval percentiles in the Lower City runs, and
+  the stock frame rate in the background.
 - The time from each door opening to its waiter running, and how long door D
   holds back the next simulation frame.
-- The graphics settings and frame cap in use for the new runs; they could not be
-  read. Compare the new numbers with each other, not with the retained ones.
+- The graphics settings and frame cap in use for the main menu and background
+  runs above; they were not read. Compare those numbers with each other only.
 - Tracing raised the menu from 3.8 to 6.3 busy cores. Its trace is good for
   finding where time goes, not for how much.
 
@@ -388,15 +522,17 @@ runs each. These are targets, not predictions.
 
 ## First steps
 
-1. The owner loads a Lower City save with its mods and settings in place.
-2. Record the four scenes with stock BG3 and with current BG3MFX.
-3. Time the four doors with a temporary probe under `build/`.
-4. Decide on Stage 2 from those results.
+1. Time the four doors with a temporary probe under `build/`.
+2. Record the remaining scenes with stock BG3 and with current BG3MFX.
+3. Job system: stopped at the 10% bar. If it is taken up again, first find the
+   one-second batch wait, then run the one-hour session and the other scenes.
 
 ## Evidence
 
 - New traces, samples and scripts: `build/evidence/2026-12-25-main-loop/`
   (local, not committed).
+- Lower City runs, with their launch and measuring scripts: `live/` in that folder.
+- Job system prototype and its stress tests: `prototype/` in that folder.
 - Stage 1 benchmark, timer tests and their results: `bench/` in that folder.
 - Retained baseline: `build/analysis/baseline/`.
 - Background: [app lifecycle](static-analysis/app-lifecycle.md),
