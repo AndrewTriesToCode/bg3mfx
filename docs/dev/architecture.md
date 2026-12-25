@@ -589,6 +589,8 @@ only for a feature that adds options to it (metal-hud, metalfx).
 - `src/features/thread-idling/ThreadIdling.*`: CPU Thread Idling (`BG3MFX_FEATURE_THREAD_IDLING=1`). BG3's idle workers, job scheduler,
   and frame limiter (`GameClock::CapFrame`, the server tick and client frame
   cap) sleep instead of spinning; batch completion waits keep BG3's yield.
+- `src/features/main-loop/`: a job system and frame clock for the
+  [main loop plan](main-loop-plan.md), tested offline. Not in the runtime.
 - `src/features/reduce-locking/UniformSlices.*`: Reduced Locking
   (experimental;
   `BG3MFX_FEATURE_REDUCE_LOCKING=1`). `BindMaterialParameters` and

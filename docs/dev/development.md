@@ -111,6 +111,7 @@ build/bin/bg3mfx --dry-run`.
 
 - [Architecture and behavior contracts](architecture.md)
 - [Static analysis of BG3's arm64 executable](static-analysis/README.md)
+- [Main loop rearchitecture plan](main-loop-plan.md)
 
 ## Build files and retained evidence
 
