@@ -324,10 +324,13 @@ copies, `fillBuffer` and mip generation.
    `useResources`. After the replay it runs
    `CommandDispatcherBuffer::PostExecuteCommandBuffer`. When the frame is
    cancelled, it calls `CancelCommandDispatcher`.
-2. **Direct:** the `ls` render-stage `ExecuteWTKernel` functions run on worker
-   threads during the frame-stage graph. They encode `drawPrimitives` with
-   `setFragmentBytes` and `setBytes` straight onto the encoder `rf` opened.
-   Their uniforms and vertices are written through `contents`.
+2. **Direct, apparently unused:** the `ls` render-stage `ExecuteWTKernel`
+   functions run on worker threads during the frame-stage graph and record into
+   the same command buffers. They also contain direct `drawPrimitives` calls,
+   behind a flag at `RendererCommandBuffer+0x82`. Only code that clears that flag
+   was found, and none of 6,129 Time Profiler samples of stages recording on
+   workers was in a Metal draw or bind call (4.1.1.7854485, 2026-12-25). Their
+   uniforms and vertices are written through `contents`.
 
 ## Synchronization
 
