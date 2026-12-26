@@ -34,7 +34,7 @@ It enables no features unless you name them, so a live test exercises one at a
 time: `--feature power-mode`, repeatable, with any of `metal-hud`,
 `max-frame-rate`, `metalfx`, `improved-shadows`,
 `render-thread-optimizations`, `new-character-crash-fix`, `lua-jump-fix`,
-`script-fixes`, `power-mode`, `reduce-locking`, `ssao-blur-fix`,
+`lua-garbage-collection`, `script-fixes`, `power-mode`, `reduce-locking`, `ssao-blur-fix`,
 `improved-draw-distance`, `animation-optimizations` and `improved-display`. A feature brings the features it
 requires (custom-menu for the menu options, custom-render-stages for the shadow
 features). Shell `BG3MFX_FEATURE_*` variables are ignored. Run
@@ -112,6 +112,7 @@ build/bin/bg3mfx --dry-run`.
 - [Architecture and behavior contracts](architecture.md)
 - [Static analysis of BG3's arm64 executable](static-analysis/README.md)
 - [Main loop rearchitecture plan](main-loop-plan.md)
+- [Lua scripting plan](lua-scripting-plan.md)
 
 ## Build files and retained evidence
 

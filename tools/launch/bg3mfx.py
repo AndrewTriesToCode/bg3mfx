@@ -45,6 +45,7 @@ FEATURES = (
     "render-thread-optimizations",
     "new-character-crash-fix",
     "lua-jump-fix",
+    "lua-garbage-collection",
     "script-fixes",
     "power-mode",
     "reduce-locking",

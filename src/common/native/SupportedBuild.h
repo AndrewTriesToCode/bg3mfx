@@ -48,6 +48,25 @@ inline constexpr uint16_t TickBoxID = 105, SliderID = 106;
 // clears CAS (+0xa1), so metalfx puts the player's choice back after it.
 inline constexpr uint32_t ApplyTickBoxTypeCheckPatched = 0xd503201f;
 }
+// Lua garbage collection (src/features/lua-garbage-collection/): Lua 5.3's
+// lua_gc, luaC_step and global_State, the same code in every supported build.
+namespace LuaGarbageCollection {
+inline constexpr int OptionStep = 5; // LUA_GCSTEP
+// Instructions, by offset from lua_gc, that use the layout below: `ldr x19,
+// [x0, #0x18]`; `ldp x8, x9, [x19, #0x10]` and `add x8, x9, x8` (LUA_GCCOUNT);
+// `ldrb w8, [x19, #0x55]`, `cmp w8, #0x7` and `cset w0, eq` (LUA_GCSTEP's
+// result); and luaC_step's `ldr x8, [x20, #0x28]` (setpause).
+struct Guard { size_t offset; uint32_t word; };
+inline constexpr Guard Guards[] = {{0x1c, 0xf9400c13}, {0xa0, 0xa9412668}, {0xa4, 0x8b080128},
+    {0x1b4, 0x39415668}, {0x1b8, 0x71001d1f}, {0x1bc, 0x1a9f17e0}, {0xd06c, 0xf9401688}};
+}
+namespace LuaGarbageCollection::Layout {
+// lua_State's l_G. In global_State: totalbytes and GCdebt (their sum is the
+// memory in use), GCestimate (what the last cycle kept) and gcstate, which is
+// GCSpause between cycles.
+inline constexpr size_t StateGlobal = 0x18, TotalBytes = 0x10, Debt = 0x18, Estimate = 0x28, Phase = 0x55;
+inline constexpr uint8_t PhasePause = 7;
+}
 namespace ScriptFixes::Layout {
 // ls::FileReader: loaded flag (u8), data, size (u64). For a packaged file the
 // data can be the FileManager's own copy, shared by every reader.
@@ -311,7 +330,8 @@ inline constexpr Island CustomPipelineBundles{0xad8, 2 * 24};
 inline constexpr Island ImprovedDisplay{0xb08, 2 * 24};
 inline constexpr Island ScriptFixes{0xb38, 2 * 24};
 inline constexpr Island CASRendering{0xb68, 24};
-inline constexpr Island All[] = {Temporal, Lua, UniformSlices, RenderScale, SSAOBlur, CustomPipelineBundles, ImprovedDisplay, ScriptFixes, CASRendering};
+inline constexpr Island LuaGarbageCollection{0xb80, 24};
+inline constexpr Island All[] = {Temporal, Lua, UniformSlices, RenderScale, SSAOBlur, CustomPipelineBundles, ImprovedDisplay, ScriptFixes, CASRendering, LuaGarbageCollection};
 constexpr bool valid(const Island *ranges, size_t count) {
     for (size_t i=0; i<count; ++i) {
         const Island current = ranges[i];
@@ -395,8 +415,12 @@ struct Build {
         uintptr_t LongjmpCall, SetjmpCall;
         uint32_t LongjmpBefore[2], LongjmpInstruction, SetjmpBefore, SetjmpInstruction;
     } Lua;
+    struct LuaGarbageCollectionSites {
+        uintptr_t Collect; // lua_gc
+        uint32_t CollectFirst;
+    } LuaGarbageCollection;
     struct ScriptFixesSites {
-        // Lua 5.4's lua_load, through which Khonsu compiles every Thoth and
+        // Lua 5.3's lua_load, through which Khonsu compiles every Thoth and
         // Anubis script, and ls::FileReader::FileReader(Path const&, EType,
         // EnumFlags) (C1; returns this), through which
         // (anonymous)::LoadModifiersFromDisk reads AI archetypes: their first

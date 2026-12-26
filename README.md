@@ -84,20 +84,21 @@ matters, and HDR calibration skips the peak-brightness step.
 
 ### Script Fixes
 
-**Script Fixes** corrects bugs in the game's own spell and AI
-scripts. It changes gameplay:
+**Script Fixes** corrects bugs in the game's own spell, AI and NPC
+behavior scripts. It changes gameplay:
 
 - NPCs can use weapon actions such as Topple and Lacerate, which a scripting bug blocked for every NPC. Expect tougher fights.
-- Reapplying Heat Metal makes its Constitution save, so a failed save disarms the target.
+- Reapplying Heat Metal to a held weapon makes its Constitution save, at any spell level, so a failed save disarms the target.
 - Omen statuses roll at their intended odds (1 in 6 to 1 in 2) instead of always 1 in 2.
 - Greater Invisibility skips its Stealth check only when an invisibility spell is cast.
 - Two Animate Dead zombie spells check that the zombie can stand where it's raised.
-- Gortash prefers buffing himself, and mind flayers judge their hit chances as intended.
+- Gortash prefers buffing himself.
+- 90 NPC behavior scripts no longer stop partway or skip steps because of misspelled names and faulty checks. For example, Elfsong Tavern patrons can pick up new rumors as events happen.
 
 It also speeds up three often-used spell conditions without changing their
 results. Files that another mod replaces are left alone. Script Fixes hasn't
-been tested in a full playthrough yet. To turn it off, start the game from
-Terminal with:
+been tested in a full playthrough yet, and the NPC behavior fixes haven't been
+checked in the game. To turn it off, start the game from Terminal with:
 
 ```sh
 BG3MFX_FEATURE_SCRIPT_FIXES=0 bg3mfx

@@ -6,11 +6,11 @@
 #include <setjmp.h>
 #include <cstring>
 
-// BG3's Lua 5.4 was built without LUA_USE_POSIX, so every protected call
+// BG3's Lua 5.3 was built without LUA_USE_POSIX, so every protected call
 // (luaD_rawrunprotected) uses setjmp and every error (luaD_throw) longjmp. On
 // macOS these also save and restore the signal mask and alternate signal stack:
 // two system calls per protected call, about 3.5% of the server thread in Lower
-// City (docs/dev/performance.md). POSIX Lua uses _setjmp/_longjmp, which skip them; Lua
+// City (README.md). POSIX Lua uses _setjmp/_longjmp, which skip them; Lua
 // never changes either, so behavior is unchanged. Each call is redirected
 // through a tail-jump island, so the stub's caller and return address match.
 // This build's Lua values (BG3MFXBuild::Build); Root selects the build

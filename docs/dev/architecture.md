@@ -607,10 +607,16 @@ only for a feature that adds options to it (metal-hud, metalfx).
   `ClusterInfoBuffer` reads no lights instead of faulting the GPU.
 - `src/features/lua-jump-fix/LuaJumpFix.*`: BG3's Lua error handling uses `_setjmp`/`_longjmp`,
   avoiding two system calls per protected call (`BG3MFX_FEATURE_LUA_JUMP_FIX=1`).
+- `src/features/lua-garbage-collection/LuaGarbageCollection.*`: Lua Garbage Collection
+  (`BG3MFX_FEATURE_LUA_GARBAGE_COLLECTION=1`; native, not set by the player
+  launcher). An entry hook on `lua_gc` answers BG3's manual collection steps with
+  "cycle finished" while a Lua state is between cycles and has grown by less than
+  512 KB, instead of starting another cycle at once.
 - `src/features/script-fixes/ScriptFixes.*`: Script Fixes
   (`BG3MFX_FEATURE_SCRIPT_FIXES=1`; native). Entry hooks on Lua's `lua_load`
   and on `ls::FileReader`'s constructor patch BG3's Thoth condition helpers,
-  its condition preprocessor and two AI archetypes as the game reads them.
+  its condition preprocessor, 90 Anubis NPC behaviours and one AI archetype as
+  the game reads them.
   A file from the table is edited only if its SHA-256 is the shipped file's;
   any other file, or a mod's replacement, loads unchanged. Scripts get a
   patched copy; archetypes are patched in place with same-length edits (a
@@ -641,7 +647,7 @@ only for a feature that adds options to it (metal-hud, metalfx).
   working, and 1.0 otherwise. BG3 then sizes its own render targets, 72 jitter
   phases and a plain Temporal scaler need no further patches.
 - Header-padding islands: Temporal jitter `0x000`–`0x0c0`, Lua `0x700`, uniform
-  slices `0xa00`, render scale `0xa40`, SSAO blur `0xac0`, custom pipeline bundles `0xad8`, improved display `0xb08`, script fixes `0xb38`, CAS rendering `0xb68` (offsets from
+  slices `0xa00`, render scale `0xa40`, SSAO blur `0xac0`, custom pipeline bundles `0xad8`, improved display `0xb08`, script fixes `0xb38`, CAS rendering `0xb68`, Lua garbage collection `0xb80` (offsets from
   `0x100004000`). Each install checks its range is still zero.
 - `src/features/metal-hooks/MetalHooks.mm`: Metal hooks; `src/features/metalfx/renderer/MetalFXRenderer.mm`: exact texture
   association and pass replacement.

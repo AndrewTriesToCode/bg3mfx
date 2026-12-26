@@ -87,6 +87,7 @@ RUNTIME_SOURCES = \
 	src/features/power-mode/PowerMode.mm \
 	src/features/reduce-locking/UniformSlices.mm \
 	src/features/lua-jump-fix/LuaJumpFix.mm \
+	src/features/lua-garbage-collection/LuaGarbageCollection.mm \
 	src/features/script-fixes/ScriptFixes.mm \
 	src/features/animation-optimizations/AnimationOptimizations.mm \
 	src/features/ssao-blur-fix/SSAOBlurFix.mm \
@@ -133,6 +134,7 @@ RUNTIME_HEADERS = \
 	src/features/power-mode/ThreadPriorities.h \
 	src/features/reduce-locking/UniformSlices.h \
 	src/features/lua-jump-fix/LuaJumpFix.h \
+	src/features/lua-garbage-collection/LuaGarbageCollection.h \
 	src/features/script-fixes/ScriptFixes.h \
 	src/features/animation-optimizations/AnimationOptimizations.h \
 	src/features/animation-optimizations/GrannyKernels.h \
@@ -178,10 +180,11 @@ $(BIN_DIR)/metalfx-probe: tools/probes/metalfx_probe.m | $(BIN_DIR)
 $(BIN_DIR)/uniform-lock-sim: tools/probes/uniform_lock_sim.cpp | $(BIN_DIR)
 	xcrun clang++ -std=c++17 -O2 -Wall -Wextra -mmacosx-version-min=26.0 $< -o $@
 
-test: $(BIN_DIR)/supported-build-smoke $(BIN_DIR)/power-mode-smoke $(BIN_DIR)/script-fixes-smoke $(BIN_DIR)/improved-display-smoke $(BIN_DIR)/root-smoke $(BIN_DIR)/custom-render-stages-smoke $(BIN_DIR)/custom-pipeline-bundles-smoke $(BIN_DIR)/duplicate-shadow-fix-smoke $(BIN_DIR)/improved-shadows-smoke $(BIN_DIR)/native-shadows-smoke $(BIN_DIR)/point-light-shadow-fix-smoke $(BIN_DIR)/ssao-blur-fix-smoke $(BIN_DIR)/improved-draw-distance-smoke $(BIN_DIR)/animation-optimizations-smoke $(BIN_DIR)/bind-filter-smoke $(BIN_DIR)/frame-generation-hook-smoke $(BIN_DIR)/frame-interpolation-smoke $(BIN_DIR)/metal4-bridge-smoke $(BIN_DIR)/runtime-smoke $(BIN_DIR)/metalfx-smoke $(BIN_DIR)/cas-rule-smoke $(BIN_DIR)/temporal-quality-smoke $(BIN_DIR)/temporal-jitter-smoke $(BIN_DIR)/spatial-upscaler-smoke $(BIN_DIR)/temporal-upscaler-smoke $(BIN_DIR)/spatial-hook-smoke $(BIN_DIR)/temporal-hook-smoke $(BIN_DIR)/new-character-crash-fix-smoke $(BIN_DIR)/libBG3MetalFX.dylib $(BIN_DIR)/libBG3MetalFXTest.dylib $(BIN_DIR)/libBG3MetalFXTest.dylib
+test: $(BIN_DIR)/supported-build-smoke $(BIN_DIR)/power-mode-smoke $(BIN_DIR)/script-fixes-smoke $(BIN_DIR)/lua-garbage-collection-smoke $(BIN_DIR)/improved-display-smoke $(BIN_DIR)/root-smoke $(BIN_DIR)/custom-render-stages-smoke $(BIN_DIR)/custom-pipeline-bundles-smoke $(BIN_DIR)/duplicate-shadow-fix-smoke $(BIN_DIR)/improved-shadows-smoke $(BIN_DIR)/native-shadows-smoke $(BIN_DIR)/point-light-shadow-fix-smoke $(BIN_DIR)/ssao-blur-fix-smoke $(BIN_DIR)/improved-draw-distance-smoke $(BIN_DIR)/animation-optimizations-smoke $(BIN_DIR)/bind-filter-smoke $(BIN_DIR)/frame-generation-hook-smoke $(BIN_DIR)/frame-interpolation-smoke $(BIN_DIR)/metal4-bridge-smoke $(BIN_DIR)/runtime-smoke $(BIN_DIR)/metalfx-smoke $(BIN_DIR)/cas-rule-smoke $(BIN_DIR)/temporal-quality-smoke $(BIN_DIR)/temporal-jitter-smoke $(BIN_DIR)/spatial-upscaler-smoke $(BIN_DIR)/temporal-upscaler-smoke $(BIN_DIR)/spatial-hook-smoke $(BIN_DIR)/temporal-hook-smoke $(BIN_DIR)/new-character-crash-fix-smoke $(BIN_DIR)/libBG3MetalFX.dylib $(BIN_DIR)/libBG3MetalFXTest.dylib $(BIN_DIR)/libBG3MetalFXTest.dylib
 	$(BIN_DIR)/supported-build-smoke
 	$(BIN_DIR)/power-mode-smoke
 	$(BIN_DIR)/script-fixes-smoke $(SCRIPTS_DIR)
+	$(BIN_DIR)/lua-garbage-collection-smoke
 	$(BIN_DIR)/root-smoke
 	$(BIN_DIR)/custom-render-stages-smoke
 	$(BIN_DIR)/custom-pipeline-bundles-smoke
@@ -288,6 +291,9 @@ $(BIN_DIR)/ssao-blur-fix-smoke: tests/features/ssao-blur-fix/ssao_blur_fix_smoke
 	$(CXX) $(CPPFLAGS) -std=c++17 -O2 -Wall -Wextra -arch arm64 tests/features/ssao-blur-fix/ssao_blur_fix_smoke.cpp tests/features/ssao-blur-fix/ssao_blur_island_wrappers.S -o $@
 
 $(BIN_DIR)/improved-draw-distance-smoke: tests/features/improved-draw-distance/improved_draw_distance_smoke.cpp src/features/improved-draw-distance/ImprovedDrawDistance.h $(SUPPORTED_BUILD) | $(BIN_DIR)
+	$(CXX) $(CPPFLAGS) -std=c++17 -O2 -Wall -Wextra -arch arm64 $< -o $@
+
+$(BIN_DIR)/lua-garbage-collection-smoke: tests/features/lua-garbage-collection/lua_garbage_collection_smoke.cpp src/features/lua-garbage-collection/LuaGarbageCollection.h $(SUPPORTED_BUILD) | $(BIN_DIR)
 	$(CXX) $(CPPFLAGS) -std=c++17 -O2 -Wall -Wextra -arch arm64 $< -o $@
 
 $(BIN_DIR)/script-fixes-smoke: tests/features/script-fixes/script_fixes_smoke.mm src/features/script-fixes/ScriptFixes.h | $(BIN_DIR)
