@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <cstring>
 
-namespace BG3MFXLuaGarbageCollection {
+namespace BG3MFXScriptingEngine {
 // A new cycle starts once a state uses this much more memory than it kept at
 // the end of its last cycle. Small on purpose: Lua finalizes a cycle's dead
 // objects in batches that double, so a longer rest makes a longer worst frame.

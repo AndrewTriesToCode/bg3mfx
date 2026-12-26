@@ -3,10 +3,9 @@
 What BG3's Lua scripting costs on Apple silicon, which scripts are wasteful, and
 whether to replace them with compiled code. Separate from
 [Power Mode](../../src/features/power-mode/README.md) and the
-[main loop plan](main-loop-plan.md). **Stages 1 and 2 are built, off by default**, as
-[Lua Garbage Collection](../../src/features/lua-garbage-collection/README.md). The rest is
-not. Addresses are for
-BG3 4.1.1.7854485 (arm64), unslid.
+[main loop plan](main-loop-plan.md). **Stages 1 and 2 are built**, as
+part of [Scripting Engine Improvements](../../src/features/scripting-engine-improvements/README.md).
+The rest is not. Addresses are for BG3 4.1.1.7854485 (arm64), unslid.
 
 ## Summary
 
@@ -16,7 +15,7 @@ whether or not there is garbage. One small check removes most of it.
 
 | Approach | CPU it could save, idle Lower City | Risk | Decision |
 | --- | --- | --- | --- |
-| Start cleanup only after memory has grown | 0.22 cores, 6% of BG3's CPU (measured) | Low to medium | **Built, off by default** |
+| Start cleanup only after memory has grown | 0.22 cores, 6% of BG3's CPU (measured) | Low to medium | **Built** |
 | Speed up three repeated NPC checks | Up to 0.02 cores together | Low to medium | Only if busier scenes show more |
 | Native versions of condition helpers | About 0.003 cores when idle; combat unknown | Medium | Only after a combat sample |
 | Replace the main NPC script's root | Up to 0.03–0.04 cores | High: behavior and saves | No |
@@ -138,7 +137,7 @@ temporary probes under `build/`: samples of combat, dialogue and loading.
 
 ### 1 and 2. Client, server and NPC cleanup: built
 
-One hook on `lua_gc` covers every state, so the two stages became one feature. It lets a
+One hook on `lua_gc` covers every state, so the two stages became one change. It lets a
 state rest until it has grown by 512 KB. This plan first proposed 50% growth, but offline
 that raised the longest frame from 1.2 to 16 ms.
 
@@ -176,7 +175,8 @@ tested in the game.
 
 - The cleanup feature uses the per-build address table and exact instruction checks like
   the others.
-- It adds to the two existing Lua features, which were on in every measurement.
+- It is one feature with the earlier change to Lua's error handling, which was on in every
+  measurement, as Script Fixes was.
 - It does not depend on Power Mode. Keep the cleanup jobs off the lower-tier cores
   where possible: in Low Power one took 62 ms, though Main and GameThread seldom wait
   for them.

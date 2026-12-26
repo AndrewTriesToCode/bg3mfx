@@ -48,8 +48,8 @@ inline constexpr uint16_t TickBoxID = 105, SliderID = 106;
 // clears CAS (+0xa1), so metalfx puts the player's choice back after it.
 inline constexpr uint32_t ApplyTickBoxTypeCheckPatched = 0xd503201f;
 }
-// Lua garbage collection (src/features/lua-garbage-collection/): Lua 5.3's
-// lua_gc, luaC_step and global_State, the same code in every supported build.
+// Lua garbage collection (src/features/scripting-engine-improvements/): Lua
+// 5.3's lua_gc, luaC_step and global_State, the same code in every supported build.
 namespace LuaGarbageCollection {
 inline constexpr int OptionStep = 5; // LUA_GCSTEP
 // Instructions, by offset from lua_gc, that use the layout below: `ldr x19,
@@ -414,11 +414,9 @@ struct Build {
         // and `bl _setjmp` in luaD_rawrunprotected, after `add x0, x8, #0x8`.
         uintptr_t LongjmpCall, SetjmpCall;
         uint32_t LongjmpBefore[2], LongjmpInstruction, SetjmpBefore, SetjmpInstruction;
-    } Lua;
-    struct LuaGarbageCollectionSites {
         uintptr_t Collect; // lua_gc
         uint32_t CollectFirst;
-    } LuaGarbageCollection;
+    } Lua;
     struct ScriptFixesSites {
         // Lua 5.3's lua_load, through which Khonsu compiles every Thoth and
         // Anubis script, and ls::FileReader::FileReader(Path const&, EType,

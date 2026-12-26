@@ -33,8 +33,8 @@ This injects the runtime library from `build/bin/`, skips the Larian launcher wi
 It enables no features unless you name them, so a live test exercises one at a
 time: `--feature power-mode`, repeatable, with any of `metal-hud`,
 `max-frame-rate`, `metalfx`, `improved-shadows`,
-`render-thread-optimizations`, `new-character-crash-fix`, `lua-jump-fix`,
-`lua-garbage-collection`, `script-fixes`, `power-mode`, `reduce-locking`, `ssao-blur-fix`,
+`render-thread-optimizations`, `new-character-crash-fix`,
+`scripting-engine-improvements`, `script-fixes`, `power-mode`, `reduce-locking`, `ssao-blur-fix`,
 `improved-draw-distance`, `animation-optimizations` and `improved-display`. A feature brings the features it
 requires (custom-menu for the menu options, custom-render-stages for the shadow
 features). Shell `BG3MFX_FEATURE_*` variables are ignored. Run

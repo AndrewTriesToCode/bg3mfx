@@ -605,13 +605,12 @@ only for a feature that adds options to it (metal-hud, metalfx).
   untracked stand-in at compute buffer indices 1 and 6 and fragment index 1 on
   each new encoder, so a clustered-lighting pass that BG3 dispatches without
   `ClusterInfoBuffer` reads no lights instead of faulting the GPU.
-- `src/features/lua-jump-fix/LuaJumpFix.*`: BG3's Lua error handling uses `_setjmp`/`_longjmp`,
-  avoiding two system calls per protected call (`BG3MFX_FEATURE_LUA_JUMP_FIX=1`).
-- `src/features/lua-garbage-collection/LuaGarbageCollection.*`: Lua Garbage Collection
-  (`BG3MFX_FEATURE_LUA_GARBAGE_COLLECTION=1`; native, not set by the player
-  launcher). An entry hook on `lua_gc` answers BG3's manual collection steps with
-  "cycle finished" while a Lua state is between cycles and has grown by less than
-  512 KB, instead of starting another cycle at once.
+- `src/features/scripting-engine-improvements/ScriptingEngineImprovements.*`: Scripting
+  Engine Improvements (`BG3MFX_FEATURE_SCRIPTING_ENGINE_IMPROVEMENTS=1`; native). An entry
+  hook on `lua_gc` answers BG3's manual collection steps with "cycle finished" while a
+  Lua state is between cycles and has grown by less than 512 KB, instead of starting
+  another cycle at once. Lua's error handling uses `_setjmp`/`_longjmp`, avoiding two
+  system calls per protected call.
 - `src/features/script-fixes/ScriptFixes.*`: Script Fixes
   (`BG3MFX_FEATURE_SCRIPT_FIXES=1`; native). Entry hooks on Lua's `lua_load`
   and on `ls::FileReader`'s constructor patch BG3's Thoth condition helpers,
@@ -646,7 +645,7 @@ only for a feature that adds options to it (metal-hud, metalfx).
   keeping the ratio within the scaler's limit) while Temporal is selected and
   working, and 1.0 otherwise. BG3 then sizes its own render targets, 72 jitter
   phases and a plain Temporal scaler need no further patches.
-- Header-padding islands: Temporal jitter `0x000`–`0x0c0`, Lua `0x700`, uniform
+- Header-padding islands: Temporal jitter `0x000`–`0x0c0`, Lua error jumps `0x700`, uniform
   slices `0xa00`, render scale `0xa40`, SSAO blur `0xac0`, custom pipeline bundles `0xad8`, improved display `0xb08`, script fixes `0xb38`, CAS rendering `0xb68`, Lua garbage collection `0xb80` (offsets from
   `0x100004000`). Each install checks its range is still zero.
 - `src/features/metal-hooks/MetalHooks.mm`: Metal hooks; `src/features/metalfx/renderer/MetalFXRenderer.mm`: exact texture

@@ -1,6 +1,6 @@
-// lua-garbage-collection: when a state may skip a collection step. Synthetic
+// scripting-engine-improvements: when a state may skip a collection step. Synthetic
 // states; nothing runs in BG3.
-#include "features/lua-garbage-collection/LuaGarbageCollection.h"
+#include "features/scripting-engine-improvements/ScriptingEngineImprovements.h"
 #include <cstdio>
 
 namespace Layout = BG3MFXBuild::LuaGarbageCollection::Layout;
@@ -13,7 +13,7 @@ static bool resting(int64_t total, int64_t debt, int64_t kept, uint8_t phase) {
     memcpy(global + Layout::Debt, &debt, sizeof debt);
     memcpy(global + Layout::Estimate, &kept, sizeof kept);
     global[Layout::Phase] = static_cast<char>(phase);
-    return BG3MFXLuaGarbageCollection::Resting(state);
+    return BG3MFXScriptingEngine::Resting(state);
 }
 
 int main() {
@@ -21,7 +21,7 @@ int main() {
     auto check = [&](bool ok, const char *what) {
         if (!ok) { ++failures; fprintf(stderr, "FAIL: %s\n", what); }
     };
-    constexpr int64_t MB = 1 << 20, limit = BG3MFXLuaGarbageCollection::GrowthBytes;
+    constexpr int64_t MB = 1 << 20, limit = BG3MFXScriptingEngine::GrowthBytes;
     constexpr uint8_t pause = Layout::PhasePause;
     check(resting(10 * MB, 0, 10 * MB, pause), "rests straight after a cycle");
     check(resting(10 * MB + limit - 1, 0, 10 * MB, pause), "rests below the growth limit");
@@ -35,5 +35,5 @@ int main() {
     for (uint8_t phase = 0; phase < pause; ++phase)
         check(!resting(10 * MB, 0, 10 * MB, phase), "a running cycle continues");
     if (failures) return 1;
-    puts("Lua garbage collection: growth limit, debt, a new state and running cycles passed.");
+    puts("Scripting engine improvements: growth limit, debt, a new state and running cycles passed.");
 }
