@@ -1,18 +1,17 @@
 #pragma once
-// Blocking job scheduling and waits for BG3's job graph. Not connected to the
-// game yet: see README.md. BG3 inlines its batch bookkeeping (a job count and
-// a state word) at over a hundred sites, so this keeps those words and their
-// protocol, and replaces only the functions every site calls.
+// Blocking job scheduling and waits for BG3's job graph, run by BG3's own
+// worker threads. BG3 inlines its batch bookkeeping (a job count and a state
+// word) at over a hundred sites, so this keeps those words and their protocol,
+// and replaces only the functions every site calls.
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <memory>
 #include <os/lock.h>
-#include <pthread/qos.h>
 #include <vector>
 
-namespace BG3MFXMainLoop {
+namespace BG3MFXPowerMode {
 
 // The first words of ls::WorkerThreadBatch. The completion event starts at +8.
 struct BatchWords {
@@ -32,10 +31,14 @@ inline constexpr int Priorities = 6, PrioritiesPerGroup = 3;
 class JobSystem {
 public:
     using Run = void (*)(void *job);  // runs a job and records its completion
-    JobSystem(int workersPerGroup, Run run, qos_class_t high, qos_class_t low);
-    ~JobSystem();  // stops the workers; queued jobs are not run
+    JobSystem(int workersPerGroup, Run run);
     JobSystem(const JobSystem &) = delete;
     JobSystem &operator=(const JobSystem &) = delete;
+
+    // Runs jobs on the calling thread, one of BG3's workers, until `*stop`.
+    // Whoever sets it then opens `stopEvent`. Group 0 is High, 1 is Low. `push`
+    // and `pop` make and drain an autorelease pool around each run of jobs.
+    void work(int group, int index, const volatile uint8_t *stop, void *stopEvent, void *(*push)(), void (*pop)(void *));
 
     // ScheduleJob: queues a job and wakes one sleeping thread that can run it.
     void schedule(void *job, int priority);
@@ -67,7 +70,8 @@ private:
         int priority = -1;  // least urgent job it will run, or -1 for none
         Sleeper *next = nullptr, *nextHelper = nullptr;
         void wake(uint32_t reason);
-        uint32_t sleep();  // returns and clears the reasons
+        // Returns and clears the reasons: 0 if nothing woke it in time.
+        uint32_t sleep(uint64_t nanoseconds);
     };
     // Bounded multi-producer, multi-consumer ring, with an overflow list so a
     // push never blocks or fails.
@@ -76,6 +80,7 @@ private:
         Queue();
         void push(void *job);
         void *pop();
+        bool hasJob();
     private:
         static constexpr size_t Slots = 4096;
         struct alignas(128) Slot { std::atomic<size_t> turn; void *job; };
@@ -92,11 +97,14 @@ private:
         std::atomic<uint32_t> count{0};
         Sleeper *first = nullptr;
     };
-    struct Worker { JobSystem *system; int group, index; Sleeper sleeper; pthread_t thread; };
-
-    static void *workerMain(void *);
-    void work(Worker &);
     void wakeOne(int priority);
+    bool wakeWorker(int group);
+    void wakeHelper(int priority);
+    void endWake(int group);
+    bool hasWork(int priority);  // a job steal(priority) could take
+    // Wakes a thread for the group's most urgent job, if there is one. Whoever
+    // was woken for a job calls it: later jobs may have skipped their wake.
+    void passOn(int group);
     Bucket &bucket(void *event);
     void enlist(Sleeper &);
     bool unlist(Sleeper &);  // false if openBatchEvent already took it
@@ -105,13 +113,16 @@ private:
 
     Run run_;
     Queue queues_[Priorities];
-    std::vector<std::unique_ptr<Worker>> workers_;
-    alignas(128) std::atomic<uint64_t> idle_[2]{};  // a bit per sleeping worker
-    std::atomic<bool> stop_{false};
+    std::vector<std::unique_ptr<Sleeper>> workers_;  // High, then Low
+    // A bit per worker: sleeping or about to.
+    alignas(128) std::atomic<uint64_t> idle_[2]{};
+    // One worker wake is in flight per group at a time: a woken worker wakes
+    // the next if jobs remain. That took a third fewer wakes than one per job.
+    alignas(128) std::atomic<bool> waking_[2]{};
     os_unfair_lock helperLock_ = OS_UNFAIR_LOCK_INIT;
     std::atomic<uint32_t> helperCount_{0};
     Sleeper *helpers_ = nullptr;
-    Bucket buckets_[64];
+    Bucket buckets_[256];
 };
 
-}  // namespace BG3MFXMainLoop
+}  // namespace BG3MFXPowerMode

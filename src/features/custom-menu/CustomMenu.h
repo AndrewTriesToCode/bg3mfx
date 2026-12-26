@@ -3,10 +3,11 @@
 #include <cstddef>
 #include <cstdint>
 
-// The custom-menu feature: BG3's Video options, for features that add or
-// change options. It is enabled by the features that require it. They register
-// from their install; custom-menu patches the Video options manager's Init and
-// ApplyCombo at its activation, after them, before BG3 builds the menu.
+// The custom-menu feature: BG3's Video and Gameplay options, for features that
+// add or change options. It is enabled by the features that require it. They
+// register from their install; custom-menu patches both options managers' Init
+// and the Video one's ApplyCombo at its activation, after them, before BG3
+// builds the menu.
 //
 // Every call below uses BG3's observed ARM64 ABI for its option items and must
 // run on the thread BG3 builds and updates the menu on (from a callback).
@@ -21,7 +22,9 @@ void BG3MFXMenuDestroyText(BG3MFXMenuText &text);
 // Called after BG3 builds the Video options (which contain the Upscaling
 // Type combo), in registration order, with the options manager.
 void BG3MFXMenuOnBuilt(void (*built)(void *manager));
-// Wraps the manager's ApplyCombo, which runs for each combo on Apply and when
+// The same for the Gameplay options.
+void BG3MFXMenuOnGameplayBuilt(void (*built)(void *manager));
+// Wraps the Video manager's ApplyCombo, which runs for each combo on Apply and when
 // Options closes. `next` is the rest of the chain, BG3's own last.
 using BG3MFXMenuApply = void (*)(void *manager, const void *item);
 void BG3MFXMenuWrapApplyCombo(void (*wrapper)(void *manager, const void *item, BG3MFXMenuApply next));

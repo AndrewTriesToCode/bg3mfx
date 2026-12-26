@@ -46,7 +46,7 @@ FEATURES = (
     "new-character-crash-fix",
     "lua-jump-fix",
     "script-fixes",
-    "thread-idling",
+    "power-mode",
     "reduce-locking",
     "ssao-blur-fix",
     "improved-draw-distance",

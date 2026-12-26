@@ -266,11 +266,27 @@ inline constexpr size_t VTable = 0, FrameIndex = 8, FrameIndexOffset = 12;
 inline constexpr size_t JitterIslandStride = 64;
 }
 
-namespace ThreadIdling::Layout {
-// GameClock: CapFrame measures elapsed time from ClockStart (mach ticks), valid
-// once ClockStarted is set; at its idle yield x19 is the clock and x27 the wait
-// target in us from ClockStart.
-inline constexpr size_t ClockStart = 0x8, ClockStarted = 0x10;
+// Power Mode (src/features/power-mode/) replaces how BG3's job system queues
+// and waits, and keeps its threads and objects.
+namespace PowerMode::Layout {
+// ls::WorkerThreadJob: the batch it belongs to, and its run method's slot.
+inline constexpr size_t JobBatch = 0x8, JobRunSlot = 2;
+// ls::WorkerThreadBatch: unfinished jobs (int32) and state (u32), the
+// completion event, flags (4: keeps no list of finished jobs) and priority.
+inline constexpr size_t BatchEvent = 0x8, BatchFlags = 0x4a0, BatchPriority = 0x4a4;
+inline constexpr uint8_t BatchKeepsNoList = 4;
+// ls::WorkerThreadWorker: the stop flag (u8), the event Terminate opens after
+// setting it, and the id (its sign bit set for the Low group).
+inline constexpr size_t WorkerStop = 0xc, WorkerEvent = 0x38, WorkerID = 0x48;
+// ls::ThreadEvent: a semaphore, then flags (1 open, 2 closes itself after a wait).
+inline constexpr size_t EventFlags = 0x8;
+inline constexpr uint8_t EventOpen = 1, EventClosesItself = 2;
+// GameClock: a word CapFrame clears, its start (mach ticks) and whether that is
+// set, the period, and in microseconds the time CapFrame took and its overrun.
+inline constexpr size_t ClockCleared = 0x0, ClockStart = 0x8, ClockStarted = 0x10, ClockPeriod = 0x18,
+    ClockElapsed = 0x20, ClockOverrun = 0x28;
+// Workers in a group: BG3 makes 1 to 6 and has room for 16.
+inline constexpr int WorkersPerGroup = 16;
 }
 
 // rf::metal::MetalRenderer: an os_unfair_lock guarding the bump offset into the
@@ -288,7 +304,6 @@ struct Island { size_t offset, bytes; };
 namespace Islands {
 inline constexpr Island Temporal{0x000, 3 * 64};
 inline constexpr Island Lua{0x700, 32};
-inline constexpr Island ThreadIdle{0x9c0, 32};
 inline constexpr Island UniformSlices{0xa00, 64};
 inline constexpr Island RenderScale{0xa40, 8};
 inline constexpr Island SSAOBlur{0xac0, 24};
@@ -296,7 +311,7 @@ inline constexpr Island CustomPipelineBundles{0xad8, 2 * 24};
 inline constexpr Island ImprovedDisplay{0xb08, 2 * 24};
 inline constexpr Island ScriptFixes{0xb38, 2 * 24};
 inline constexpr Island CASRendering{0xb68, 24};
-inline constexpr Island All[] = {Temporal, Lua, ThreadIdle, UniformSlices, RenderScale, SSAOBlur, CustomPipelineBundles, ImprovedDisplay, ScriptFixes, CASRendering};
+inline constexpr Island All[] = {Temporal, Lua, UniformSlices, RenderScale, SSAOBlur, CustomPipelineBundles, ImprovedDisplay, ScriptFixes, CASRendering};
 constexpr bool valid(const Island *ranges, size_t count) {
     for (size_t i=0; i<count; ++i) {
         const Island current = ranges[i];
@@ -330,6 +345,9 @@ struct Build {
         uintptr_t AddSlider;
         // VideoOptionsManager's vtable, and its InitOptions and ApplyComboBox.
         uintptr_t Callbacks, Init, ApplyCombo;
+        // GameOptionsManager's (the Gameplay tab): its vtable and InitOptions. Its
+        // ApplyComboBox ignores ids it does not know.
+        uintptr_t GameplayCallbacks, GameplayInit;
     } Menu;
     struct TemporalSites {
         uintptr_t PostProcessStageVTable, FSRStepVTable, Settings;
@@ -346,20 +364,22 @@ struct Build {
         uintptr_t ApplyTickBoxTypeCheck;
         uint32_t ApplyTickBoxTypeCheckOriginal;
     } CASRendering;
-    struct ThreadIdlingSites {
-        // WorkerThreadWorker::DoWork, after a scan finds no job: `ldr x9, [x19,
-        // #0x28]` loads the spin budget in us.
-        uintptr_t WorkerBudget;
-        uint32_t WorkerBudgetLoad;
-        // WorkerThreadScheduler::DoWork, twice: `mov w9, #0x8a87; movk w9, #0x1,
-        // lsl #16`, the 100999 ns yield window.
-        uintptr_t SchedulerWindowFirst, SchedulerWindowSecond;
-        uint32_t SchedulerWindow[2];
-        // GameClock::CapFrame's `bl pthread_yield_np` and its wait target,
-        // `csel x27, x8, xzr, gt`.
-        uintptr_t CapIdleYield, CapTargetSelect;
-        uint32_t CapIdleYieldCall, CapTargetSelectWord;
-    } ThreadIdling;
+    struct PowerModeSites {
+        // WorkerThreadScheduler::ScheduleJob(job, priority), StealJob(priority,
+        // job&), WaitForEventAndDoWork(event, priority, timeout) and
+        // FinishCompletedJobs(batch); WorkerThreadBatch::WaitForCompletion(bool)
+        // and NotifyJobCompletion(job); ThreadEvent::OpenDoor();
+        // GameClock::CapFrame(used us).
+        uintptr_t ScheduleJob, StealJob, WaitForCompletion, WaitForEvent, OpenDoor, CapFrame;
+        uintptr_t NotifyJobCompletion, FinishCompletedJobs;
+        // WorkerThreadWorker::DoWork (x19 is the worker): its loop, later code
+        // only that loop reaches, and what follows the loop once stopped.
+        uintptr_t WorkerLoop, WorkerSpare, WorkerFinish;
+        uint32_t ScheduleJobOriginal[4], StealJobOriginal[4], WaitForCompletionOriginal[4], WaitForEventOriginal[4],
+            OpenDoorOriginal[4], CapFrameOriginal[4], WorkerLoopOriginal[6], WorkerSpareOriginal[6];
+        // The first instruction of each function called or branched to.
+        uint32_t NotifyJobCompletionFirst, FinishCompletedJobsFirst, WorkerFinishFirst;
+    } PowerMode;
     struct UniformSlicesSites {
         // The uniform allocator inlined in AppliedMaterial::BindMaterialParameters
         // (14 instructions, then `b BindResume`) and RenderableObject::

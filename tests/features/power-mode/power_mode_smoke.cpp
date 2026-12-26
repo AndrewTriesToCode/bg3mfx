@@ -1,16 +1,21 @@
-// Offline stress test of the main loop's job system and frame clock. Batches
-// here follow the protocol BG3 inlines at its call sites (disassembled from
-// ls::WorkerThreadBatch and WorkerThreadScheduler), including when it opens the
-// completion event. A lost wake shows up as a stall, which the watchdog ends.
-#include "features/main-loop/FrameClock.h"
-#include "features/main-loop/JobSystem.h"
+// Offline stress test of Power Mode's job system and thread priorities, on
+// threads made as BG3 makes its workers. Batches here follow the protocol BG3
+// inlines at its call sites (disassembled from ls::WorkerThreadBatch and
+// WorkerThreadScheduler), including when it opens the completion event. A lost
+// wake shows up as a stall, which the watchdog ends.
+#include "features/power-mode/JobSystem.h"
+#include "features/power-mode/ThreadPriorities.h"
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <mach/mach.h>
+#include <memory>
+#include <pthread.h>
 #include <thread>
 #include <unistd.h>
-using namespace BG3MFXMainLoop;
+using namespace BG3MFXPowerMode;
 
 static std::atomic<uint64_t> progress{0};
 static const char *phase = "start";
@@ -77,6 +82,55 @@ struct Door {
     void signal() { open.store(true); jobs->eventOpened(this); }
 };
 
+// A thread with a fixed priority and no QoS class, as BG3 makes them.
+struct Thread {
+    std::function<void()> body;
+    pthread_t thread;
+    const char *name;
+    Thread(const char *name, int priority, std::function<void()> body) : body(std::move(body)), name(name) {
+        pthread_attr_t attributes;
+        pthread_attr_init(&attributes);
+        pthread_attr_setinheritsched(&attributes, PTHREAD_EXPLICIT_SCHED);
+        pthread_attr_setschedpolicy(&attributes, SCHED_OTHER);
+        sched_param parameters{};
+        parameters.sched_priority = priority;
+        pthread_attr_setschedparam(&attributes, &parameters);
+        CHECK(!pthread_create(&thread, &attributes, [](void *self) -> void * {
+            pthread_setname_np(((Thread *)self)->name);
+            ((Thread *)self)->body();
+            return nullptr;
+        }, this));
+        pthread_attr_destroy(&attributes);
+    }
+    ~Thread() { pthread_join(thread, nullptr); }
+    int priority() const {
+        thread_extended_info_data_t info;
+        mach_msg_type_number_t count = THREAD_EXTENDED_INFO_COUNT;
+        CHECK(!thread_info(pthread_mach_thread_np(thread), THREAD_EXTENDED_INFO, (thread_info_t)&info, &count));
+        return info.pth_priority;
+    }
+};
+// Workers as PowerMode.mm runs them.
+struct Workers {
+    struct Worker { volatile uint8_t stop = 0; uint64_t event[2]{}; std::unique_ptr<Thread> thread; };
+    JobSystem &system;
+    std::vector<std::unique_ptr<Worker>> all;
+    Workers(JobSystem &system, int perGroup) : system(system) {
+        for (int i = 0; i < 2 * perGroup; ++i) {
+            all.emplace_back(new Worker);
+            Worker *worker = all.back().get();
+            const int group = i / perGroup, index = i % perGroup;
+            worker->thread.reset(new Thread("worker", group ? 15 : 31, [&system, worker, group, index] {
+                workerStarted(!group);
+                system.work(group, index, &worker->stop, worker->event, [] { return (void *)nullptr; }, [](void *) {});
+                workerStopped();
+            }));
+        }
+    }
+    // One after another, as BG3 stops them.
+    ~Workers() { for (auto &worker : all) { worker->stop = 1; system.eventOpened(worker->event); worker->thread.reset(); } }
+};
+
 int main(int argc, char **argv) {
     const int rounds = argc > 1 ? atoi(argv[1]) : 20000;
     std::thread([] {
@@ -88,12 +142,14 @@ int main(int argc, char **argv) {
         }
     }).detach();
 
-    JobSystem system(6, run, QOS_CLASS_USER_INTERACTIVE, QOS_CLASS_UTILITY);
+    JobSystem system(6, run);
     jobs = &system;
+    auto workers = std::make_unique<Workers>(system, 6);
 
     phase = "sleep window";  // jobs that arrive just as the only worker falls asleep
     {
-        JobSystem single(1, run, QOS_CLASS_USER_INTERACTIVE, QOS_CLASS_UTILITY);
+        JobSystem single(1, run);
+        Workers one(single, 1);
         std::atomic<int> ran{0};
         Job job{[&] { ran.fetch_add(1); }, nullptr};
         for (int r = 0; r < rounds * 10; ++r) {
@@ -232,24 +288,128 @@ int main(int argc, char **argv) {
         CHECK(ran.load() == (int)many.size());
     }
 
-    phase = "clock";
-    {
-        FrameClock clock(1000);
-        uint64_t first = clock.wait(), last = first;
-        for (int i = 0; i < 200; ++i) { uint64_t at = clock.wait(); CHECK(at > last && mach_absolute_time() >= at); last = at; }
-        usleep(20000);  // miss many ticks: one restart, no burst
-        uint64_t resumed = clock.wait();
-        CHECK(resumed > last + 10 * clock.period());
-        CHECK(clock.wait() == resumed + clock.period());
+    // With one of two workers busy and helpers asleep, jobs that skip their own
+    // wake must be passed on, not left until a sleep times out.
+    for (bool two : {false, true}) {
+        phase = two ? "passed on by a helper" : "passed on by a worker";
+        JobSystem pair(2, run);
+        JobSystem *before = jobs;
+        jobs = &pair;
+        {
+            Workers both(pair, 2);
+            std::vector<double> late;
+            for (int r = 0; r < 5; ++r) {
+                usleep(5000);
+                using Clock = std::chrono::steady_clock;
+                std::atomic<int> busy{0}, ran{0};
+                std::atomic<bool> release{false};
+                std::atomic<int64_t> done{0};
+                const int needed = two ? 2 : 1;
+                Job blocker{[&] { busy.fetch_add(1); while (!release) usleep(100); }, nullptr};
+                schedule(blocker, 0);
+                while (!busy) usleep(50);
+                // Holds the other worker until the helpers' jobs have started.
+                Job holder{[&] { while (ran < needed) usleep(50); }, nullptr};
+                auto body = [&] {
+                    if (ran.fetch_add(1) + 1 == needed) done = Clock::now().time_since_epoch().count();
+                    while (ran < needed) usleep(50);
+                };
+                Batch batches[2];
+                std::vector<std::thread> helpers;
+                std::vector<Job> work;
+                for (int i = 0; i < needed; ++i) {
+                    batches[i].priority = two ? 2 : 1;
+                    batches[i].arm();
+                    batches[i].add(1);
+                    batches[i].trySchedule();
+                    work.push_back({body, &batches[i]});
+                }
+                for (int i = 0; i < needed; ++i) helpers.emplace_back([&, i] { batches[i].wait(true); });
+                usleep(10000);  // asleep
+                const int64_t start = Clock::now().time_since_epoch().count();
+                schedule(holder, 0);
+                for (int i = 0; i < needed; ++i) schedule(work[i], batches[i].priority);
+                for (auto &helper : helpers) helper.join();
+                late.push_back((done - start) / 1e6);
+                release = true;
+                waitForAllJobs();
+            }
+            std::sort(late.begin(), late.end());
+            CHECK(late[2] < 40);  // ms
+        }
+        jobs = before;
     }
-    phase = "clock lateness";  // coalesced timers are typically 2-4 ms late
+
+    phase = "priorities";
     {
-        FrameClock clock(60);
-        std::vector<uint64_t> late;
-        for (int i = 0; i < 45; ++i) { uint64_t at = clock.wait(); late.push_back(mach_absolute_time() - at); progress.fetch_add(1); }
-        std::sort(late.begin(), late.end());
-        CHECK(late[late.size() / 2] < clock.period() / 16);  // about 1 ms
+        std::atomic<bool> done{false};
+        auto wait = [&] { while (!done) usleep(1000); };
+        Thread game("GameThread", 40, wait), audio("", 47, wait);
+        usleep(20000);  // both named
+        // Compared with where each started: `nice` moves them all.
+        std::vector<int> normal;
+        for (auto &worker : workers->all) normal.push_back(worker->thread->priority());
+        const int gameNormal = game.priority(), audioNormal = audio.priority();
+        auto is = [](int priority, int normally, bool low) { return low ? priority <= 4 : priority == normally; };
+        auto expect = [&](bool highLow, bool lowLow, bool gameLow) {
+            for (size_t i = 0; i < 12; ++i) CHECK(is(workers->all[i]->thread->priority(), normal[i], i < 6 ? highLow : lowLow));
+            CHECK(is(game.priority(), gameNormal, gameLow) && audio.priority() == audioNormal);
+        };
+        CHECK(normal[0] > 4 && normal[11] > 4 && gameNormal > 4);
+        setThreadMode(LowPower); expect(true, false, false);
+        setThreadMode(Eco); expect(true, true, true);
+        Thread later("ServerWorker thread", 31, wait);
+        for (int i = 0; i < 100 && later.priority() > 4; ++i) { usleep(50000); progress.fetch_add(1); }
+        CHECK(later.priority() <= 4);
+        setThreadMode(Normal); expect(false, false, false);
+        CHECK(later.priority() == normal[0]);
+        CHECK(pthread_main_np() && qos_class_self() != QOS_CLASS_UNSPECIFIED);  // a thread with a class keeps it
+        done = true;
     }
-    printf("main loop: ok (%d rounds)\n", rounds);
+
+    phase = "released while helping";  // a waiter stops helping once its batch is done
+    {
+        JobSystem pair(2, run);
+        JobSystem *before = jobs;
+        jobs = &pair;
+        {
+            Workers both(pair, 2);
+            std::vector<double> late;
+            for (int r = 0; r < 5; ++r) {
+                using Clock = std::chrono::steady_clock;
+                std::atomic<int> started{0};
+                std::atomic<int64_t> done{0};
+                Batch batch;
+                batch.priority = 2;
+                for (int i = 0; i < 2; ++i) batch.held.push_back({[&] {
+                    started.fetch_add(1);
+                    usleep(10000);
+                    done = Clock::now().time_since_epoch().count();
+                }, &batch});
+                batch.arm();
+                batch.add(2);
+                batch.trySchedule();
+                while (started < 2) usleep(50);
+                std::vector<Job> others(100, Job{[] { usleep(1000); }, nullptr});
+                std::thread later([&] { usleep(3000); for (Job &job : others) schedule(job, 2); });  // once it sleeps
+                batch.wait(true);
+                late.push_back((Clock::now().time_since_epoch().count() - done) / 1e6);
+                later.join();
+                waitForAllJobs();
+            }
+            std::sort(late.begin(), late.end());
+            CHECK(late[2] < 10);  // ms: one job, not the other 90
+        }
+        jobs = before;
+    }
+
+    phase = "quitting";  // idle workers must not sleep out their timeout
+    {
+        usleep(50000);
+        auto start = std::chrono::steady_clock::now();
+        workers.reset();
+        CHECK(std::chrono::steady_clock::now() - start < std::chrono::milliseconds(300));
+    }
+    printf("power mode: ok (%d rounds)\n", rounds);
     return 0;
 }

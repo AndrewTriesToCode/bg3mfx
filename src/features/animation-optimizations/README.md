@@ -77,7 +77,7 @@ Per call, on an M5 Pro (synthetic, CPU only):
 Live, Lower City (displayed, M5 Pro), first set of functions only (the matrix
 products, quaternion-to-matrix, knot searches and D4nK16uC15u): two 10-second
 System Traces at the same
-spot, both with `thread-idling`, run A without this feature and run B with it.
+spot, both with `thread-idling` (since replaced by `power-mode`), run A without this feature and run B with it.
 Figures are from 1 ms on-CPU samples:
 
 | | A | B |

@@ -65,7 +65,7 @@ matters, and HDR calibration skips the peak-brightness step.
 
 | Feature | Description |
 | --- | --- |
-| **CPU Thread Idling** | Lets idle game workers sleep instead of repeatedly checking for work. |
+| **Power Mode** | Lets idle game threads sleep instead of repeatedly checking for work, and adds a Power Mode choice to Options → Gameplay. **Normal** gives the highest frame rate. **Low Power** uses less power, but the frame rate can drop when your Mac is busy. **Eco** uses the least power, at a much lower frame rate and with longer loading. |
 | **Render Thread Optimizations** | Skips repeated texture and pipeline commands to reduce graphics-driver work. |
 | **Lua System Call Elimination** | Removes signal-mask and alternate-stack system calls from protected Lua calls. |
 | **Reduced Locking** | Gives each worker its own share of the frame's draw-constant memory instead of taking a shared lock for every draw. |
@@ -209,7 +209,7 @@ the environment used to launch `bg3mfx`:
 | **MetalFX upscaling and Frame Generation** | `BG3MFX_FEATURE_METALFX=0` removes the MetalFX options from Options → Video, including Ultra Performance. |
 | **Improved Shadows** | `BG3MFX_FEATURE_IMPROVED_SHADOWS=0` |
 | **Render Thread Optimizations** | `BG3MFX_FEATURE_RENDER_THREAD_OPTIMIZATIONS=0` |
-| **CPU Thread Idling** | `BG3MFX_FEATURE_THREAD_IDLING=0` |
+| **Power Mode** | `BG3MFX_FEATURE_POWER_MODE=0` |
 | **Lua System Call Elimination** | `BG3MFX_FEATURE_LUA_JUMP_FIX=0` |
 | **Reduced Locking** | `BG3MFX_FEATURE_REDUCE_LOCKING=0` |
 | **Character Creation Crash Fix** | `BG3MFX_FEATURE_NEW_CHARACTER_CRASH_FIX=0` |

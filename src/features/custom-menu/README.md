@@ -3,14 +3,14 @@
 Technical name: `custom-menu`.
 
 There is no flag of its own: it is enabled by the features that require it
-(metal-hud, metalfx and max-frame-rate), and requires metal-hooks. It needs the
+(metal-hud, metalfx, max-frame-rate, improved-display and power-mode), and requires metal-hooks. It needs the
 supported ARM64 executable. It also repairs three BG3 Video settings bugs
 (below).
 
 ## Behavior
 
-Features add their options to Options → Video through custom-menu. Without a
-feature that requires it, the Video options are BG3's own. If BG3's option
+Features add their options to Options → Video and Options → Gameplay through
+custom-menu. Without a feature that requires it, those options are BG3's own. If BG3's option
 list is not what custom-menu expects, it reports the problem and shows
 "bg3mfx options may be unavailable" once. BG3's own options keep working.
 
@@ -51,6 +51,8 @@ screen reports the mode's rate, so it matches BG3's.
 
 - `BG3MFXMenuOnBuilt` registers a callback for when BG3 has built the Video
   options. Callbacks run in install order (requirements first, then by name).
+- `BG3MFXMenuOnGameplayBuilt` does the same for the Gameplay options. BG3 ignores
+  an unknown combo there when it applies them, so there is no wrapper.
 - `BG3MFXMenuWrapApplyCombo` wraps the manager's ApplyCombo; each wrapper calls
   the rest of the chain, BG3's own last.
 - Item calls add tick boxes and sliders, append combo values, list a combo's
@@ -58,10 +60,10 @@ screen reports the mode's rate, so it matches BG3's.
   items, and replace selection callbacks. Each uses BG3's observed ARM64 ABI.
 
 [`CustomMenu.mm`](CustomMenu.mm) patches the Video options manager's Init and
-ApplyCombo vtable slots at its activation. That runs after every install and
-before BG3 builds a menu. It checks both slots first. Init calls BG3's own,
-then validates the option list. It runs the callbacks only for the Video pass,
-which it recognizes by the Upscaling Type combo (type 3, id 99).
+ApplyCombo vtable slots, and the Gameplay one's Init, at its activation. That runs after every install and
+before BG3 builds a menu. It checks the slots first. Init calls BG3's own,
+then validates the option list. It runs the Video callbacks only for the Video
+pass, which it recognizes by the Upscaling Type combo (type 3, id 99).
 
 [`RenderViewFocus.mm`](RenderViewFocus.mm), installed with custom-menu, is the
 focus repair. It wraps `LSWindow`'s `setContentView:`. When the render view

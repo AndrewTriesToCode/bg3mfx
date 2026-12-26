@@ -1,8 +1,9 @@
 # Main loop rearchitecture plan
 
 A stand-alone replacement for BG3's frame loop, designed for Apple silicon.
-Priorities, in order: performance, efficiency, low power. Only the Stage 1
-library exists, tested offline; nothing is connected to the game. Findings are for BG3 4.1.1.7854485 (arm64), and addresses
+Priorities, in order: performance, efficiency, low power. Its job system and
+lower-tier threads shipped as [Power Mode](../../src/features/power-mode/README.md);
+the rest is a plan. Findings are for BG3 4.1.1.7854485 (arm64), and addresses
 are unslid.
 
 ## Summary
@@ -33,15 +34,16 @@ the project.
 - **Stage 0, live half: one scene measured** ([results](#lower-city-stock-and-current-bg3mfx)).
   Current BG3MFX already halves CPU energy per frame. About 0.37 cores still
   spin, so the 0.3 core gate is met, but only just. The doors are not timed yet.
-- **Stage 2: prototyped, below the bar.** The new job system runs in BG3 and
-  removes all measured spin. Waking for every job showed no proven energy gain
-  ([first version](#job-system-prototype-in-bg3)). Waking fewer workers saves about
-  7 to 8% of CPU energy per frame over current BG3MFX
-  ([second version](#prototype-with-fewer-wake-ups)), less than the 10% set for
-  continuing. Recommendation: do not build it into the runtime.
-- **Stage 1: built and passing offline**, in
-  [`src/features/main-loop/`](../../src/features/main-loop/README.md). In a
-  synthetic model it used 38% fewer busy cores uncapped at the same frame rate
+- **Stage 2: built as [Power Mode](../../src/features/power-mode/README.md)**,
+  which replaces `thread-idling`. The job system saves about 7 to 11% of CPU energy
+  per frame over the earlier BG3MFX ([prototype](#prototype-with-fewer-wake-ups)),
+  below this plan's 10% bar at the low end. It was kept as the base for the power
+  modes.
+- **Core steering: part of Power Mode.** Moving the High workers to the lower core
+  tier saves about 30% of CPU power at 120 fps, but the frame rate drops when the
+  Mac is busy ([results](#steering-threads-to-the-lower-core-tier)).
+- **Stage 1: built and passing offline**, now in Power Mode. In a synthetic model it
+  used 38% fewer busy cores uncapped at the same frame rate
   ([results](#stage-1-results-synthetic)). Its wake latency gate is not settled.
 
 ## The loop today
@@ -268,6 +270,132 @@ average of 120.0 fps. The first pair is 20 s per launch, the others 45 s:
 When measuring, wait about 20 s between quitting BG3 and launching it again. macOS
 ends Game Mode late, and after a quick relaunch it took it from the new game.
 
+### Steering threads to the lower core tier
+
+This Mac (M5 Pro) has 6 "Super" and 12 "Performance" cores and no cores named
+efficiency, so the lower tier here means the Performance cores. macOS has no public
+call to choose a tier. In a synthetic test on this Mac, plain threads at priority 4
+or lower ran mostly on the lower tier and used about half the energy for the same
+work in short bursts, at a small fraction of the speed. At priority 5 or higher they
+ran on the Super cores, so there is no middle setting.
+
+The prototype set groups of BG3's threads to priority 4 while the game ran. System
+threads were left alone. Lower City, same scene and settings as above, 120 Hz
+VSync, Game Mode on, 2026-12-25. One launch per column, 44 s per row (20 s and 8 s
+for the last):
+
+| Threads on the lower tier | Current BG3MFX jobs | Prototype jobs | 1% low |
+| --- | --- | --- | --- |
+| None | 12.8 W, 120.0 fps | 11.8 W, 120.0 fps | 120, 120 fps |
+| High and Low workers | 9.4 W, 119.9 fps | 8.5 W, 119.9 fps | 108, 108 fps |
+| Workers, server, streaming and I/O | 8.4 W, 119.8 fps | 7.5 W, 119.8 fps | 103, 106 fps |
+| All, with Main and GameThread | 1.3 W, 51 fps | 1.2 W, 53 fps | 34, 26 fps |
+
+Frame rates and 1% lows are from the times frames were shown.
+
+- **Most of the saving is from steering, not the job system.** With current BG3MFX
+  jobs it saves 27 to 34% at 120 fps. The prototype adds about 8 to 11% in each row.
+- **Steering everything costs over half the frame rate**, but uses about 77% less
+  CPU energy per frame. It did not reach 60 fps.
+- **It adds rare hitches.** Each 44 s sample with threads steered had one frame of 33
+  to 58 ms and up to three shorter ones. The samples without steering had none.
+- **It leaves less headroom.** Busy cores rose from 4.0 to between 5.0 and 5.3,
+  and only a scene held at 120 fps by VSync was measured.
+- **The High workers give most of the worker saving.** The Low workers alone saved
+  nothing (12.1 W against 12.0 W in an 8 s sample).
+- **Not checked:** dialogue, server ticks per second, movement, combat, saving,
+  loading, battery use of the whole Mac.
+
+An earlier feature, dynamic worker core prioritization, put the High workers in the
+background and was removed in October 2026: about 0.9 W was judged not worth the
+extra CPU time and frame rate risk. Background placement of the Low workers had
+delayed dialogue, and of the server had slowed it to 27.5 ticks/s. Priority 4 is a
+different setting, and whether it has those effects is not known.
+
+In the prototype launch, 3 jobs were counted as possibly missed during startup and
+loading. That check could not tell a missed job from a slow worker already on its
+way. A corrected check counted none in the next launch that was checked, and it
+still catches four deliberately broken versions offline.
+
+### Main and GameThread lowered separately
+
+Prototype jobs, a later launch, two samples of 12 s per setting (one for none
+lowered), no raising on demand:
+
+| Lowered to priority 4 | CPU power | Mean fps |
+| --- | --- | --- |
+| None | 11.7 W | 120.0 |
+| GameThread alone | 11.3, 11.3 W | 120.0, 120.0 |
+| Main alone | 10.5, 11.1 W | 118.7, 119.2 |
+| Main and GameThread | 8.8, 8.6 W | 107.5, 108.1 |
+| All but Main and GameThread | 7.5, 7.6 W | 120.0, 120.0 |
+| All but Main | 3.0, 2.1 W | 74.4, 70.1 |
+| All but GameThread | 3.1, 2.7 W | 68.5, 65.2 |
+| Everything | 1.7, 1.3 W | 58.4, 52.8 |
+
+- **Neither thread alone explains the drop.** With everything else lowered, lowering
+  either one costs most of it. Main costs slightly more.
+- **The rest being lowered matters as much.** One CPU reading per setting, in CPU time
+  per frame: Main takes 4.7 ms normally, 7.4 ms lowered alone and 12.1 ms with the
+  rest lowered too. GameThread takes 5.1, 6.9 and 10.2 ms. A frame at 120 fps is
+  8.3 ms. Slower clocks or sharing the lower tier could explain it; neither was
+  measured.
+- Main and GameThread therefore both need to stay on normal placement.
+
+### Cause of the hitches, and raising priority on demand
+
+A log of slow events, lined up with late frames, showed the High workers paused
+together: jobs took 8 to 13 ms but used 0.1 to 0.6 ms of CPU, and a worker took
+12.5 ms to wake, while Main waited 8.4 ms. macOS runs threads this low in priority as
+background work and can keep them off the cores.
+
+The prototype can now raise the High workers to normal priority for 100 ms when Main
+or GameThread has waited too long for them. High workers steered only, one launch:
+
+| Raise after | CPU power | Raised |
+| --- | --- | --- |
+| 1 or 2 ms (8 s each) | 11.6, 11.2 W | 168, 230 times |
+| 4 ms (three samples of 44 s) | 8.4 to 8.5 W | 4 to 6 times each |
+| Never (two samples of 44 s) | 8.6, 8.6 W | |
+| Not steered (44 s) | 12.0 W | |
+
+At 4 ms the saving stays about 30%. **Whether it removes the hitches is not proven:**
+it had one late frame (16.7 ms) in three samples, but the samples without it in the
+same launch had none.
+
+Power Mode ships without raising. A review found that it could also fire while
+GameThread was only waiting for its next frame, and could miss real waits. Without
+it, Low Power fell to about 80 fps with 12 busy background threads, where the
+prototype with raising held about 118.
+
+### Which jobs cost the most, and which hold up the frame
+
+Prototype jobs in the Lower City at 120 fps, 15 s, normal placement. All jobs
+together used 1.97 cores, or 2.96 with the High workers on the lower tier:
+
+| Job | Share of job CPU | Per frame |
+| --- | --- | --- |
+| Animation blueprints (`AnimationBlueprintSystem::UpdateJob`) | 24% | 4.0 ms |
+| Shadow culling (`ShadowCullStage`) | 12% | 2.0 ms |
+| Shadow draw recording (`ShadowStageJob`) | 10% | 1.7 ms |
+| Script garbage collection (`KhonsuGarbageCollectionJob`) | 8% | 1.3 ms |
+| Cloth (`PhysXSceneClothSolverUpdateSystem`) | 6% | 1.0 ms |
+| Camera culling, texture culling, interface recording | 3% each | 0.5 ms each |
+
+Times are summed over threads, which run at once. The most expensive jobs are not
+the ones the frame waits for:
+
+- **Main is the busiest link.** In a 5 s `sample`, about 76% of its samples were in
+  submitting draws to Metal, 32% of them for shadows, and about 20% waiting for or
+  helping jobs. `sample` slows the game, so use these for proportions only.
+- **Main waits for vertex processing jobs** (`VertexProcessingStage`, in
+  `FxRenderPrepareStage::FinishRecording`): 0.5 ms a frame of 0.6 ms in all. With the
+  High workers on the lower tier this grows to 1.3 ms of 1.9 ms. G-buffer recording
+  is next, 0.1 ms and 0.3 ms.
+- **GameThread is not the limit here.** It waits 3.2 ms a frame for its next frame,
+  and about 0.2 ms in all for jobs.
+- VSync held every run at 120 fps, so what limits an uncapped frame is not measured.
+
 ### Retained, October 2026, mostly on 4.1.1.7631656
 
 | Measurement | Result |
@@ -385,8 +513,8 @@ shows door D limits the frame rate.
 
 ## How it fits into BG3MFX
 
-A new feature, `src/features/main-loop/`, off by default, patches the running
-process like the others. The installed game is not modified.
+The remaining stages would be a new feature, off by default, that patches the
+running process like the others. The installed game is not modified.
 
 | Seam | Replacement |
 | --- | --- |
@@ -398,7 +526,7 @@ process like the others. The installed game is not modified.
 
 | Existing feature | With the new loop |
 | --- | --- |
-| `thread-idling` | Replaced; root must not install both |
+| `thread-idling` | Replaced by `power-mode` |
 | `reduce-locking` | Slice design reused; its two patches replaced in Stage 4 |
 | `max-frame-rate` | Setting kept; feeds the frame clock |
 | `render-thread-optimizations`, `animation-optimizations` | Unchanged |
@@ -449,9 +577,9 @@ How late a thread woke from an 8 ms sleep, median, in microseconds:
   interactive QoS. Energy per wake was similar for both timers.
 - Results were the same from a shell and from an app launched with `open`. Not
   checked in BG3, or in a focused or full-screen app.
-- Two current features use `mach_wait_until`. Frame Generation waits with it to
-  space its two images, which could make them uneven. `thread-idling` uses it for
-  waits of about 1 ms or less, where the error is mostly inside its margin.
+- Two features used `mach_wait_until` then. Frame Generation waits with it to
+  space its two images, which could make them uneven. `thread-idling` used it for
+  waits of about 1 ms or less. Power Mode uses `NOTE_CRITICAL`.
 
 ## Stages
 
@@ -524,8 +652,8 @@ runs each. These are targets, not predictions.
 
 1. Time the four doors with a temporary probe under `build/`.
 2. Record the remaining scenes with stock BG3 and with current BG3MFX.
-3. Job system: stopped at the 10% bar. If it is taken up again, first find the
-   one-second batch wait, then run the one-hour session and the other scenes.
+3. Power Mode: run the one-hour session and the other scenes in each mode, with
+   dialogue, combat and the server's tick rate. Test Macs with few efficiency cores.
 
 ## Evidence
 

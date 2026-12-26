@@ -406,8 +406,8 @@ only for a feature that adds options to it (metal-hud, metalfx).
   by the features that add options. `CustomMenu.h` is its API: built
   callbacks, an ApplyCombo wrapper chain, and item calls on BG3's ABI
   (tick boxes, sliders and combos). It
-  patches the Video options manager's Init and ApplyCombo at activation,
-  after those features have installed.
+  patches the Video and Gameplay options managers' Init, and the Video one's
+  ApplyCombo, at activation, after those features have installed.
 - `src/features/custom-menu/RefreshRepair.*`: part of custom-menu (which
   requires metal-hooks for it): a present-duration filter that replaces BG3's
   1/(settings refresh + 1), the fullscreen mode's rate kept in a borderless
@@ -586,11 +586,13 @@ only for a feature that adds options to it (metal-hud, metalfx).
   headroom where BG3's LUT would clamp them.
   One patched instruction starts BG3's HDR calibration at its paper white and
   contrast phase, skipping the peak luminance page.
-- `src/features/thread-idling/ThreadIdling.*`: CPU Thread Idling (`BG3MFX_FEATURE_THREAD_IDLING=1`). BG3's idle workers, job scheduler,
-  and frame limiter (`GameClock::CapFrame`, the server tick and client frame
-  cap) sleep instead of spinning; batch completion waits keep BG3's yield.
-- `src/features/main-loop/`: a job system and frame clock for the
-  [main loop plan](main-loop-plan.md), tested offline. Not in the runtime.
+- `src/features/power-mode/`: Power Mode (`BG3MFX_FEATURE_POWER_MODE=1`,
+  requires custom-menu; native). `JobSystem.*` replaces BG3's job scheduling,
+  worker loop and waits, and `PowerMode.mm` its frame limiter
+  (`GameClock::CapFrame`, the server tick and client frame cap), so idle threads
+  sleep instead of spinning. The Power Mode combo in Gameplay options sets which
+  threads `ThreadPriorities.*` puts at low priority. `OpenDoor`'s first
+  instructions move into the worker loop's code, which no longer runs.
 - `src/features/reduce-locking/UniformSlices.*`: Reduced Locking
   (experimental;
   `BG3MFX_FEATURE_REDUCE_LOCKING=1`). `BindMaterialParameters` and
@@ -638,7 +640,7 @@ only for a feature that adds options to it (metal-hud, metalfx).
   keeping the ratio within the scaler's limit) while Temporal is selected and
   working, and 1.0 otherwise. BG3 then sizes its own render targets, 72 jitter
   phases and a plain Temporal scaler need no further patches.
-- Header-padding islands: Temporal jitter `0x000`–`0x0c0`, Lua `0x700`, thread idling `0x9c0`, uniform
+- Header-padding islands: Temporal jitter `0x000`–`0x0c0`, Lua `0x700`, uniform
   slices `0xa00`, render scale `0xa40`, SSAO blur `0xac0`, custom pipeline bundles `0xad8`, improved display `0xb08`, script fixes `0xb38`, CAS rendering `0xb68` (offsets from
   `0x100004000`). Each install checks its range is still zero.
 - `src/features/metal-hooks/MetalHooks.mm`: Metal hooks; `src/features/metalfx/renderer/MetalFXRenderer.mm`: exact texture

@@ -1,10 +1,10 @@
 #include "JobSystem.h"
 #include <cstdlib>
 #include <os/os_sync_wait_on_address.h>
-#include <pthread.h>
+#include <time.h>
 #include <unistd.h>
 
-namespace BG3MFXMainLoop {
+namespace BG3MFXPowerMode {
 
 // Every sleep follows one pattern: publish that we sleep, full fence, look for
 // work once more, then sleep. Every wake is: publish the work, full fence, look
@@ -19,11 +19,58 @@ void JobSystem::Sleeper::wake(uint32_t reason) {
         os_sync_wake_by_address_any(address, sizeof(uint32_t), OS_SYNC_WAKE_BY_ADDRESS_NONE);
 }
 
-uint32_t JobSystem::Sleeper::sleep() {
-    for (;;) {
-        if (uint32_t reasons = word.exchange(0, std::memory_order_acquire)) return reasons;
-        os_sync_wait_on_address(&word, 0, sizeof(uint32_t), OS_SYNC_WAIT_ON_ADDRESS_NONE);
+uint32_t JobSystem::Sleeper::sleep(uint64_t nanoseconds) {
+    if (uint32_t reasons = word.exchange(0, std::memory_order_acquire)) return reasons;
+    os_sync_wait_on_address_with_timeout(&word, 0, sizeof(uint32_t), OS_SYNC_WAIT_ON_ADDRESS_NONE,
+                                         OS_CLOCK_MACH_ABSOLUTE_TIME, nanoseconds);
+    return word.exchange(0, std::memory_order_acquire);
+}
+
+// No wake is known to be lost, but a lost one would freeze the game, so every
+// sleep ends by itself and looks again.
+static constexpr uint64_t WorkerSleep = 500'000'000, BatchSleep = 100'000'000, EventSleep = 100'000'000;
+
+JobSystem::JobSystem(int workersPerGroup, Run run) : run_(run) {
+    if (workersPerGroup < 1 || workersPerGroup > 64) abort();
+    for (int i = 0; i < 2 * workersPerGroup; ++i) workers_.emplace_back(new Sleeper);
+}
+
+void JobSystem::work(int group, int index, const volatile uint8_t *stop, void *stopEvent, void *(*push)(), void (*pop)(void *)) {
+    const size_t perGroup = workers_.size() / 2;
+    if ((size_t)index >= perGroup) abort();
+    Sleeper &sleeper = *workers_[group * perGroup + index];
+    const int leastUrgent = group * PrioritiesPerGroup + PrioritiesPerGroup - 1;
+    const uint64_t bit = 1ull << index;
+    sleeper.event = stopEvent;
+    enlist(sleeper);
+    bool claimed = false;  // a waker took our idle bit, so its wake is ours to end
+    while (!*stop) {
+        void *pool = push();
+        // End the wake in flight before looking. A thread that skipped its wake
+        // because of us has queued its job by then, so we or the next see it.
+        if (claimed) endWake(group);
+        void *job = steal(leastUrgent);
+        if (claimed && job) passOn(group);
+        for (; job; job = steal(leastUrgent)) run_(job);
+        pop(pool);
+        idle_[group].fetch_or(bit, std::memory_order_relaxed);
+        fullFence();
+        if (!hasWork(leastUrgent)) sleeper.sleep(WorkerSleep);
+        claimed = !(idle_[group].fetch_and(~bit, std::memory_order_acq_rel) & bit);
     }
+    if (claimed) endWake(group);
+    passOn(group);
+    unlist(sleeper);
+}
+
+void JobSystem::endWake(int group) {
+    waking_[group].exchange(false, std::memory_order_acq_rel);
+    fullFence();
+}
+
+void JobSystem::passOn(int group) {
+    for (int p = group * PrioritiesPerGroup; p < (group + 1) * PrioritiesPerGroup; ++p)
+        if (queues_[p].hasJob()) return wakeOne(p);
 }
 
 JobSystem::Queue::Queue() : slots_(new Slot[Slots]) {
@@ -78,54 +125,6 @@ void *JobSystem::Queue::pop() {
     return job;
 }
 
-JobSystem::JobSystem(int workersPerGroup, Run run, qos_class_t high, qos_class_t low) : run_(run) {
-    if (workersPerGroup < 1 || workersPerGroup > 64) abort();
-    workers_.reserve(2 * workersPerGroup);
-    for (int group = 0; group < 2; ++group) {
-        pthread_attr_t attributes;
-        pthread_attr_init(&attributes);
-        pthread_attr_setstacksize(&attributes, 2 << 20);  // BG3's own size
-        pthread_attr_set_qos_class_np(&attributes, group ? low : high, 0);
-        for (int i = 0; i < workersPerGroup; ++i) {
-            workers_.emplace_back(new Worker{this, group, i, {}, {}});
-            if (pthread_create(&workers_.back()->thread, &attributes, workerMain, workers_.back().get())) abort();
-        }
-        pthread_attr_destroy(&attributes);
-    }
-}
-
-JobSystem::~JobSystem() {
-    stop_.store(true, std::memory_order_seq_cst);
-    for (auto &worker : workers_) worker->sleeper.wake(Sleeper::Released);
-    for (auto &worker : workers_) pthread_join(worker->thread, nullptr);
-}
-
-void *JobSystem::workerMain(void *argument) {
-    Worker &worker = *(Worker *)argument;
-    worker.system->work(worker);
-    return nullptr;
-}
-
-void JobSystem::work(Worker &worker) {
-    const int leastUrgent = worker.group * PrioritiesPerGroup + PrioritiesPerGroup - 1;
-    const uint64_t bit = 1ull << worker.index;
-    while (!stop_.load(std::memory_order_acquire)) {
-        if (void *job = steal(leastUrgent)) { run_(job); continue; }
-        idle_[worker.group].fetch_or(bit, std::memory_order_relaxed);
-        fullFence();
-        if (void *job = steal(leastUrgent)) {
-            // If a waker had already claimed us, its job may not be this one:
-            // pass the wake on, so that job does not wait behind ours. The wake
-            // itself only makes our next sleep return at once.
-            if (!(idle_[worker.group].fetch_and(~bit, std::memory_order_relaxed) & bit)) wakeOne(leastUrgent);
-            run_(job);
-            continue;
-        }
-        worker.sleeper.sleep();
-        idle_[worker.group].fetch_and(~bit, std::memory_order_relaxed);
-    }
-}
-
 void *JobSystem::steal(int priority) {
     for (int p = priority - priority % PrioritiesPerGroup; p <= priority; ++p)
         if (void *job = queues_[p].pop()) return job;
@@ -138,17 +137,53 @@ void JobSystem::schedule(void *job, int priority) {
     wakeOne(priority);
 }
 
-void JobSystem::wakeOne(int priority) {
-    const int group = priority / PrioritiesPerGroup;
+bool JobSystem::Queue::hasJob() {
+    size_t at = head_.load(std::memory_order_relaxed);
+    for (;;) {
+        intptr_t lead = (intptr_t)(slots_[at % Slots].turn.load(std::memory_order_acquire) - (at + 1));
+        if (lead == 0) return true;
+        if (lead < 0) return overflowed_.load(std::memory_order_acquire) != 0;
+        at = head_.load(std::memory_order_relaxed);
+    }
+}
+
+bool JobSystem::hasWork(int priority) {
+    for (int p = priority - priority % PrioritiesPerGroup; p <= priority; ++p)
+        if (queues_[p].hasJob()) return true;
+    return false;
+}
+
+bool JobSystem::wakeWorker(int group) {
     uint64_t idle = idle_[group].load(std::memory_order_relaxed);
     while (idle) {
         int index = __builtin_ctzll(idle);
-        if (idle_[group].compare_exchange_weak(idle, idle & ~(1ull << index), std::memory_order_relaxed)) {
-            workers_[group * workers_.size() / 2 + index]->sleeper.wake(Sleeper::Job);
-            return;
+        if (idle_[group].compare_exchange_weak(idle, idle & ~(1ull << index), std::memory_order_acq_rel)) {
+            workers_[group * workers_.size() / 2 + index]->wake(Sleeper::Job);
+            return true;
         }
     }
-    // Every worker is busy, so let a waiting thread help.
+    return false;
+}
+
+void JobSystem::wakeOne(int priority) {
+    const int group = priority / PrioritiesPerGroup;
+    // With every worker busy, let a waiting thread help.
+    if (!idle_[group].load(std::memory_order_relaxed) && !waking_[group].load(std::memory_order_relaxed)) return wakeHelper(priority);
+    if (waking_[group].load(std::memory_order_relaxed) || waking_[group].exchange(true, std::memory_order_acq_rel)) return;
+    if (wakeWorker(group)) return;
+    // The last idle worker woke by itself. Others may have skipped a wake
+    // because of ours, so look again on their behalf.
+    endWake(group);
+    wakeHelper(priority);
+    for (int p = group * PrioritiesPerGroup; p < (group + 1) * PrioritiesPerGroup; ++p)
+        if (queues_[p].hasJob()) {
+            if (idle_[group].load(std::memory_order_relaxed)) return wakeOne(p);
+            wakeHelper(p);
+        }
+}
+
+void JobSystem::wakeHelper(int priority) {
+    const int group = priority / PrioritiesPerGroup;
     if (!helperCount_.load(std::memory_order_relaxed)) return;
     os_unfair_lock_lock(&helperLock_);
     for (Sleeper **at = &helpers_; *at; at = &(*at)->nextHelper) {
@@ -186,7 +221,7 @@ bool JobSystem::removeHelper(Sleeper &sleeper) {
 }
 
 JobSystem::Bucket &JobSystem::bucket(void *event) {
-    return buckets_[((uintptr_t)event >> 3) * 0x9E3779B97F4A7C15ull >> 58];
+    return buckets_[((uintptr_t)event >> 3) * 0x9E3779B97F4A7C15ull >> 56];
 }
 
 void JobSystem::enlist(Sleeper &sleeper) {
@@ -271,8 +306,8 @@ void JobSystem::waitForBatch(BatchWords &batch, void *event, int priority, bool 
     auto finishOrFollow = [&](uint32_t state) {
         if (!(state & Armed)) return;  // another waiter has already reset it
         if (!(state & HasWaiter)) return finish();
-        // Another waiter owns the reset. Only its drain is left, so this is
-        // short and rare.
+        // Another waiter owns the reset, and at most has a job to finish first.
+        // Rare.
         while ((batch.state.load(std::memory_order_acquire) & (Armed | Complete)) == (Armed | Complete)) usleep(20);
     };
     if (batch.state.load(std::memory_order_acquire) & Complete) return finishOrFollow(claim());
@@ -289,18 +324,27 @@ void JobSystem::waitForBatch(BatchWords &batch, void *event, int priority, bool 
     // From here the batch may be freed once we are released, so only `sleeper`
     // says when it is done.
     uint32_t reasons = 0;
+    bool woken = false;  // to help: like a worker, wake the next if jobs remain
     while (!(reasons & Sleeper::Released)) {
         if (help) {
+            // Released during the last job: take no more.
+            if (sleeper.word.load(std::memory_order_relaxed) & Sleeper::Released) {
+                if (woken) passOn(priority / PrioritiesPerGroup);
+                reasons |= sleeper.word.exchange(0, std::memory_order_acquire);
+                break;
+            }
             addHelper(sleeper);
             fullFence();
             void *job = steal(priority);
-            if (!job) reasons |= sleeper.sleep();
+            if (woken) passOn(priority / PrioritiesPerGroup);
+            if (!job) reasons |= sleeper.sleep(BatchSleep);
             bool claimed = !removeHelper(sleeper);
             // As for a worker: pass on a wake we will not act on at once.
-            if (claimed && (job || reasons & Sleeper::Released)) wakeOne(priority);
+            if (claimed && (job || reasons & Sleeper::Released)) passOn(priority / PrioritiesPerGroup);
+            woken = claimed && !job;
             if (job) run_(job);
         } else {
-            reasons |= sleeper.sleep();
+            reasons |= sleeper.sleep(BatchSleep);
         }
     }
     if (!(reasons & Sleeper::Lead)) return;
@@ -319,17 +363,22 @@ void JobSystem::waitForEvent(void *event, int priority, bool (*consume)(void *))
     sleeper.event = event;
     sleeper.priority = priority;
     enlist(sleeper);
+    bool woken = false;
     for (;;) {
         addHelper(sleeper);
         fullFence();
         if (consume(event)) break;
         void *job = steal(priority);
-        if (!job) sleeper.sleep();
-        if (!removeHelper(sleeper) && job) wakeOne(priority);
-        if (job) run_(job);
+        if (woken) passOn(priority / PrioritiesPerGroup);
+        if (!job) sleeper.sleep(EventSleep);
+        woken = !removeHelper(sleeper);
+        if (!job) continue;
+        if (woken) passOn(priority / PrioritiesPerGroup);
+        woken = false;
+        run_(job);
     }
-    if (!removeHelper(sleeper)) wakeOne(priority);
+    if (!removeHelper(sleeper) || woken) passOn(priority / PrioritiesPerGroup);
     unlist(sleeper);
 }
 
-}  // namespace BG3MFXMainLoop
+}  // namespace BG3MFXPowerMode

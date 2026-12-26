@@ -67,7 +67,7 @@ class LauncherTests(unittest.TestCase):
             # Every feature is on unless the player opts out.
             for feature in ("METAL_HUD", "METALFX", "IMPROVED_SHADOWS",
                             "RENDER_THREAD_OPTIMIZATIONS", "NEW_CHARACTER_CRASH_FIX", "LUA_JUMP_FIX",
-                            "THREAD_IDLING", "REDUCE_LOCKING", "SSAO_BLUR_FIX", "ANIMATION_OPTIMIZATIONS",
+                            "POWER_MODE", "REDUCE_LOCKING", "SSAO_BLUR_FIX", "ANIMATION_OPTIMIZATIONS",
                             "IMPROVED_DRAW_DISTANCE", "IMPROVED_DISPLAY", "MAX_FRAME_RATE", "SCRIPT_FIXES"):
                 self.assertIn(f"BG3MFX_FEATURE_{feature}=1", result.stdout)
 

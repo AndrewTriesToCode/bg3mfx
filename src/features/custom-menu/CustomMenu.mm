@@ -8,6 +8,8 @@
 #include <mach/mach.h>
 #include <atomic>
 #include <cstring>
+#include <initializer_list>
+#include <utility>
 
 // This build's Menu values (BG3MFXBuild::Build); Root selects the build
 // before any feature installs.
@@ -21,15 +23,15 @@ struct Text { TextHandle primary, arguments; };
 static_assert(sizeof(Text) == sizeof(BG3MFXMenuText::storage), "BG3MFXMenuText holds an ls::TranslatedString");
 
 intptr_t slide;
-void (*originalInit)(void *);
+void (*originalInit)(void *), (*originalGameplayInit)(void *);
 BG3MFXMenuApply originalApplyCombo;
 void *optionsManager;
 std::atomic<bool> optionsBuilt{false};
 bool active;
 // Registered from the features' install, before activation; read only after.
 constexpr size_t MaxBuilt = 8, MaxWrappers = 4;
-void (*built[MaxBuilt])(void *);
-size_t builtCount;
+void (*built[MaxBuilt])(void *), (*gameplayBuilt[MaxBuilt])(void *);
+size_t builtCount, gameplayBuiltCount;
 void (*wrappers[MaxWrappers])(void *, const void *, BG3MFXMenuApply);
 size_t wrapperCount;
 
@@ -58,13 +60,20 @@ template<size_t I> void applyLevel(void *manager, const void *item) {
     }
     originalApplyCombo(manager, item);
 }
+bool expectedList(void *manager) {
+    optionsBuilt = true;
+    if (field<void **>(manager, Layout::Items) && field<uint32_t>(manager, Layout::ItemCount) <= 256) return true;
+    BG3MFXMenuProblem(@"Unexpected option list");
+    return false;
+}
+void gameplayInit(void *manager) {
+    originalGameplayInit(manager);
+    if (!expectedList(manager)) return;
+    for (size_t i = 0; i < gameplayBuiltCount; ++i) gameplayBuilt[i](manager);
+}
 void menuInit(void *manager) {
     originalInit(manager);
-    optionsBuilt = true;
-    if (!field<void **>(manager, Layout::Items) || field<uint32_t>(manager, Layout::ItemCount) > 256) {
-        BG3MFXMenuProblem(@"Unexpected option list");
-        return;
-    }
+    if (!expectedList(manager)) return;
     // BG3 also builds options without the Video controls; wait for those.
     if (!BG3MFXMenuFind(manager, 3, 99)) return;
     optionsManager = manager;
@@ -85,23 +94,30 @@ BOOL installCustomMenu(const BG3MFXFeatureContext &context, NSError **) {
 }
 // metal-hooks for the refresh repair's present-duration filter.
 const char *const customMenuRequires[] = {"metal-hooks", nullptr};
-// After every feature's install: patch the Video options manager's callbacks.
+bool setSlots(void **table, std::initializer_list<std::pair<size_t, void *>> slots) {
+    const uintptr_t page = reinterpret_cast<uintptr_t>(table) & ~(static_cast<uintptr_t>(vm_page_size) - 1);
+    if (vm_protect(mach_task_self(), page, vm_page_size, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS) return false;
+    for (const auto &[slot, function] : slots) table[slot] = function;
+    vm_protect(mach_task_self(), page, vm_page_size, FALSE, VM_PROT_READ);
+    return true;
+}
+// After every feature's install: patch the options managers' callbacks.
 BOOL activateCustomMenu(const BG3MFXFeatureContext &, NSError **error) {
-    void **table = at<void **>(Native().Callbacks);
-    if (table[Layout::InitSlot] != at<void *>(Native().Init) || table[Layout::ApplyComboSlot] != at<void *>(Native().ApplyCombo)) {
-        errorOut(error, @"The Video menu callback was already modified.");
+    void **table = at<void **>(Native().Callbacks), **gameplay = at<void **>(Native().GameplayCallbacks);
+    if (table[Layout::InitSlot] != at<void *>(Native().Init) || table[Layout::ApplyComboSlot] != at<void *>(Native().ApplyCombo) ||
+        gameplay[Layout::InitSlot] != at<void *>(Native().GameplayInit)) {
+        errorOut(error, @"The options menu callbacks were already modified.");
         return NO;
     }
     originalInit = reinterpret_cast<void (*)(void *)>(table[Layout::InitSlot]);
     originalApplyCombo = reinterpret_cast<BG3MFXMenuApply>(table[Layout::ApplyComboSlot]);
-    uintptr_t page = reinterpret_cast<uintptr_t>(table) & ~(static_cast<uintptr_t>(vm_page_size) - 1);
-    if (vm_protect(mach_task_self(), page, vm_page_size, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS) {
+    originalGameplayInit = reinterpret_cast<void (*)(void *)>(gameplay[Layout::InitSlot]);
+    if (!setSlots(gameplay, {{Layout::InitSlot, reinterpret_cast<void *>(gameplayInit)}}) ||
+        !setSlots(table, {{Layout::InitSlot, reinterpret_cast<void *>(menuInit)},
+                          {Layout::ApplyComboSlot, reinterpret_cast<void *>(applyLevel<0>)}})) {
         errorOut(error, @"Could not make the native menu callback writable.");
         return NO;
     }
-    table[Layout::InitSlot] = reinterpret_cast<void *>(menuInit);
-    table[Layout::ApplyComboSlot] = reinterpret_cast<void *>(applyLevel<0>);
-    vm_protect(mach_task_self(), page, vm_page_size, FALSE, VM_PROT_READ);
     active = true;
     return YES;
 }
@@ -136,6 +152,9 @@ void BG3MFXMenuDestroyText(BG3MFXMenuText &t) {
 void BG3MFXMenuOnBuilt(void (*callback)(void *)) {
     if (!active && builtCount < MaxBuilt) built[builtCount++] = callback;
 }
+void BG3MFXMenuOnGameplayBuilt(void (*callback)(void *)) {
+    if (!active && gameplayBuiltCount < MaxBuilt) gameplayBuilt[gameplayBuiltCount++] = callback;
+}
 void BG3MFXMenuWrapApplyCombo(void (*wrapper)(void *, const void *, BG3MFXMenuApply)) {
     if (!active && wrapperCount < MaxWrappers) wrappers[wrapperCount++] = wrapper;
 }
@@ -144,10 +163,10 @@ bool BG3MFXMenuOptionsBuilt(void) { return optionsBuilt.load(); }
 bool BG3MFXMenuActive(void) { return active; }
 void BG3MFXMenuProblem(NSString *reason) {
     static std::atomic<bool> shown{false};
-    if (![reason isKindOfClass:NSString.class] || reason.length == 0) reason = @"The Video options could not be extended.";
+    if (![reason isKindOfClass:NSString.class] || reason.length == 0) reason = @"The options could not be extended.";
     BG3MFXFail([@"bg3mfx menu integration: " stringByAppendingString:reason],
         shown.exchange(true) ? nil : @"bg3mfx options may be unavailable",
-        [reason stringByAppendingString:@"\n\nThe game continues with its own video options."]);
+        [reason stringByAppendingString:@"\n\nThe game continues with its own options."]);
 }
 
 size_t BG3MFXMenuItemCount(void *manager) {

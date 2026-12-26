@@ -31,10 +31,10 @@ python3 tools/launch/bg3mfx.py launch
 This injects the runtime library from `build/bin/`, skips the Larian launcher with
 `-NoLauncher 1`, enables the Metal HUD, and leaves the app bundle unchanged.
 It enables no features unless you name them, so a live test exercises one at a
-time: `--feature thread-idling`, repeatable, with any of `metal-hud`,
+time: `--feature power-mode`, repeatable, with any of `metal-hud`,
 `max-frame-rate`, `metalfx`, `improved-shadows`,
 `render-thread-optimizations`, `new-character-crash-fix`, `lua-jump-fix`,
-`script-fixes`, `thread-idling`, `reduce-locking`, `ssao-blur-fix`,
+`script-fixes`, `power-mode`, `reduce-locking`, `ssao-blur-fix`,
 `improved-draw-distance`, `animation-optimizations` and `improved-display`. A feature brings the features it
 requires (custom-menu for the menu options, custom-render-stages for the shadow
 features). Shell `BG3MFX_FEATURE_*` variables are ignored. Run

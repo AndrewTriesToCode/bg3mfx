@@ -136,7 +136,7 @@ class LaunchTests(unittest.TestCase):
         self.run_launch()
 
     def test_launch_enables_only_the_requested_features(self):
-        self.run_launch(features=("thread-idling",))
+        self.run_launch(features=("power-mode",))
         self.run_launch(features=("metalfx", "improved-shadows"))
 
     def test_hud_starts_shown_only_when_the_checkbox_was_left_on(self):
