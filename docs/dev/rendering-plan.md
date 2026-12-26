@@ -33,9 +33,12 @@ Three findings shape the plan:
 3. **Metal 3 can encode in parallel too.** Metal 4 therefore has to earn its
    place on the GPU side and in simplicity. Phase 3 tests both on the same pass.
 
-**The largest uncertainty is the payoff.** At most settings the GPU sets the frame
-rate, and no GPU gain has been measured. Phase 1 measures it, and can end the
-project.
+**The payoff was measured on 2026-12-26, and it is real but small.** With the frame
+rate uncapped, the replay is about 60% of the frame. Removing it would raise the
+frame rate by 12 to 16% at most, because the GPU is the next limit. In normal play,
+capped at 120 fps with Frame Generation, it adds no frames. Joining passes saves
+almost nothing. The GPU's time goes into triangles. See
+[Payoff](#payoff-measured) and [Next steps](#next-steps).
 
 ## The renderer today
 
@@ -123,6 +126,51 @@ By stage group, the main view took 1.75 ms, shadows 1.59 ms, the depth prepass a
 G-buffer 0.46 ms, and postprocessing 0.20 ms. About 2.6 ms of the replay was inside
 the Metal driver. A second trace gave 4.4 ms of replay in a 6.0 ms total.
 
+### Payoff, measured
+
+Live, on 2026-12-26: Lower City save, M5 Pro, 1728×1080 output, Ultra preset,
+MetalFX Temporal, all BG3MFX features and the Metal HUD on. One recording each. The
+Low preset was not used, because the game's settings file could not be backed up.
+
+| | Normal play | Uncapped | Uncapped, Ultra Performance |
+| --- | --- | --- | --- |
+| Frame rate | 120 shown, 59 rendered | 127 | 131 |
+| Main thread running, per frame | 5.73 of 16.67 ms | 5.51 of 7.87 ms | 5.41 of 7.63 ms |
+| Replay, per frame | 4.55 ms | 4.67 ms | 4.63 ms |
+| **Replay, share of the frame** | 27% | **59%** | **61%** |
+| GPU busy, all work | 84% | 89%, about 7.0 ms | 86%, about 6.6 ms |
+| GPU idle inside BG3's frame | 0.96 ms | 0.67 ms | 0.74 ms |
+
+- **Frame rate limit.** At 7.0 ms of GPU work the ceiling is about 142 fps, or about
+  152 fps with Ultra Performance: 12 to 16% above today, however fast the replay
+  gets.
+- **Resolution matters little.** Rendering fewer than half the pixels gained 4 fps.
+
+A GPU capture of the same scene, with MetalFX and Frame Generation off and BG3's own
+upscaling from 864×540, replayed at 6.4 ms a frame:
+
+| Passes | Draws | Triangles | GPU time | Share |
+| --- | --- | --- | --- | --- |
+| Shadow cascades, 5 | 3,549 | 7.7 million | 2.78 ms | 43% |
+| G-buffer | 572 | 1.6 million | 0.81 ms | 13% |
+| Depth prepass | 569 | 1.6 million | 0.62 ms | 10% |
+| Motion vectors | 339 | 1.1 million | 0.47 ms | 7% |
+| Everything else, 67 | about 320 | few | 1.73 ms | 27% |
+
+Triangles are as listed for the draws, not counted by the GPU.
+
+- **Geometry is 73% of the GPU frame.** The prepass and G-buffer send 3.2 million
+  triangles to 467,000 pixels. In seven of these eight passes the largest limits after
+  shader occupancy are the unit that culls triangles and the reading of shaded
+  vertices.
+- **Joining passes is worth about 0.05 ms**, under 1%. That is the whole cost of the
+  cloud, emissive and water passes that share attachments. Joining the prepass with
+  the G-buffer is not included.
+- **Barriers are unproven.** The replayed frame was idle for only 0.03 ms, so the
+  live gaps probably come from submission and from switching queues for MetalFX, not
+  from dependencies between passes. One shared queue could recover some of the 0.67
+  to 0.96 ms.
+
 ### Encoding cost, synthetic
 
 An offscreen test shaped like a BG3 frame: 59 passes and 5,283 draws, on an M5 Pro.
@@ -140,12 +188,13 @@ draw.
 
 Two rules follow:
 
-- **Never issue a redundant texture bind.** `-[MTL4ArgumentTable
+- **Bind textures through prebuilt tables, one per material.** `-[MTL4ArgumentTable
   setTexture:atIndex:]` takes a lock shared by all threads, so parallel encoding
-  gains nothing if every bind is issued. In BG3 about 92% of fragment texture
-  binds are redundant.
-  Prebuilt tables per material work equally well. A texture view pool does not
-  help.
+  gains nothing if every bind is issued. Skipping repeats is not enough: about 92%
+  of BG3's fragment texture binds are redundant, but the other 2,400 or so a frame
+  still cost too much. On four threads, with a texture change every two or three
+  draws, skipping repeats took 0.55 to 0.66 ms and prebuilt tables 0.37 ms. Metal 3
+  took 0.33 ms. A texture view pool does not help.
 - **More threads cost more energy.** Four threads used 33% more CPU than one.
   The backend must save that elsewhere, and should use fewer threads in Low Power
   and Eco.
@@ -171,13 +220,12 @@ only 9% and 15% of prepass draws used no fragment shader.
 
 ### Not measured
 
-- GPU gain from joining passes, or from explicit barriers instead of automatic
-  tracking.
-- How long the GPU waits between BG3's passes.
+- GPU gain from explicit barriers instead of automatic tracking, and from joining
+  the depth prepass with the G-buffer.
+- How many of the listed triangles are hidden, off screen or facing away.
 - Cost of a suspended and resumed pass on the GPU.
 - BG3's own shaders and pipelines on a Metal 4 encoder.
-- Share of the frame's critical path that the replay takes when the CPU sets the
-  frame rate.
+- A scene with combat, and the Low preset.
 
 ## How much to replace
 
@@ -218,8 +266,14 @@ between them, with a GPU wait at each switch.
 
 ### 3. Binding and uniforms
 
-- One argument table each for vertex, fragment and compute, per thread. Values
-  already set are skipped.
+- Textures and samplers come from argument tables built ahead of time, one per
+  material, and attached to the encoder when the material changes. A table is filled
+  once and reused over draws, passes and frames, by any thread.
+- Buffers and constants that change with each draw use a table per thread. Values
+  already set are skipped. A stage has one table at a time, so phase 2 must find how
+  to combine the two: a copy per thread, or constants at a fixed place.
+- Tables hold addresses and IDs only. They don't keep a resource alive or available,
+  so a table is rebuilt when streaming replaces one of its textures.
 - Uniforms come from a slice per thread and frame, and are bound by GPU address.
   This also removes the shared allocator lock.
 
@@ -320,6 +374,10 @@ the measurements support at least one of these:
 
 If only the first holds, compare option 2 seriously before going further.
 
+**Result so far, 2026-12-26: only the first holds.** The replay is 59 to 61% of the
+frame. Joined passes save under 1%, and barriers are unproven. The questions about
+commands and dependencies are still open.
+
 ### Checking the image
 
 Both backends can encode the same commands in the same frame. A temporary check
@@ -354,15 +412,49 @@ These are targets, not predictions.
 
 ## What to expect
 
-Estimates only, until phase 1.
+Estimates, using the measured frame.
 
-- **CPU-bound:** if BG3's replay scaled like the test, 4.0 ms would become about
-  1.6 ms on four threads. The frame gains less, because the main thread also waits
-  for culling and recording.
-- **GPU-bound, which is most settings:** no frame rate gain from parallel
-  encoding. Any gain comes from joined passes and better overlap.
+- **Uncapped:** at most 142 to 152 fps, from 127 to 131. If BG3's replay scaled like
+  the test, 4.7 ms would become about 1.9 ms on four threads.
+- **Normal play:** no frame rate gain. The main thread already sleeps for 11 of
+  every 16.7 ms.
+- **GPU:** little from joined passes. Perhaps some of the 0.67 to 0.96 ms of idle time
+  from a single queue.
 - **Power:** worse if only parallel encoding is added. Better only if skipped
   binds, fewer passes and the removed hooks save more than the threads cost.
+
+### If we rewrote the shaders too
+
+A guess, not a measurement: our own shaders for every geometry pass, reading
+resources through GPU addresses, with the GPU choosing what to draw.
+
+| GPU change | Today | Likely saving |
+| --- | --- | --- |
+| Cull triangles in the shadow cascades | 2.78 ms | 0.7 to 1.25 ms |
+| Drop the depth prepass, or join it with the G-buffer | 0.62 ms | 0.3 to 0.5 ms |
+| Write motion vectors in the G-buffer | 0.47 ms | 0.3 to 0.4 ms |
+| Cull triangles in the G-buffer | 0.81 ms | 0.1 to 0.3 ms |
+| Work spent culling | none | costs 0.2 to 0.4 ms |
+| **Net, of 6.4 ms** | | **1.0 to 2.2 ms, 15 to 35%** |
+
+This assumes culling removes 25 to 45% of the shadow passes' cost, which is
+untested here.
+
+- **CPU:** the main thread gains nothing beyond this plan, since the replay is
+  already gone. Workers record for about 4.8 ms a frame, and perhaps 3 ms of that
+  would go.
+- **Frame rate, uncapped:** a ceiling of about 165 to 200 fps with this plan
+  included. The game thread needs about 5 ms a frame, so it limits near 200.
+- **Argument tables alone need no shader changes**, and rewriting shaders for them
+  would gain nothing.
+- **Cost:** this one scene uses 253 vertex and fragment pairs in the geometry passes,
+  and the libraries hold 31,205 functions. Each has to match the original image.
+
+Most of the GPU saving may not need new shaders. A compute pass can remove hidden
+triangles and write shorter index buffers, and BG3's own pipelines can then draw
+them with ordinary indirect draws. Those keep textures set by the CPU; only indirect
+command buffers can't. It needs each object's transform, and foliage that moves in
+the vertex shader must be skipped or given wider bounds.
 
 ## Risks
 
@@ -383,25 +475,32 @@ Estimates only, until phase 1.
   latency gain, and dropped.
 - **Cheaper shadows, foliage or motion vectors.** These lower image quality.
 - **Skinning once per frame.** BG3 already does.
-- **GPU-driven drawing.** Indirect commands can't set the textures that BG3's
-  shaders use.
+- **Fully GPU-driven drawing.** Indirect command buffers can't set the textures that
+  BG3's shaders use. Culling triangles before ordinary indirect draws is still
+  possible; see [What to expect](#what-to-expect).
 - **Smart Shadows.** A separate idea that changes the image.
 
 The October advice against parallel encoding still holds for a change that does
 only that, because the frame rate is usually limited by the GPU. This plan differs
 by also targeting GPU passes, the hook layer and the separate MetalFX queue.
 
-## First steps
+## Next steps
 
-Measure the payoff first, because it can end the project before any code is
-written.
+**Decided on 2026-12-26: shadows are the first part rebuilt on Metal 4.** They are
+the largest group of GPU work, 28% of the replay, and write only depth. This brings
+phase 3 forward. The rest of the backend waits for its result.
 
-1. Capture the GPU at normal play settings and measure gaps, loads and stores.
-2. Trace the CPU-bound scene and find the replay's share of the critical path.
-3. If either result can pass the phase 1 gate, write the command decoder and run
-   it on a live frame, read-only.
-4. List the recorded functions and answer the remaining phase 1 questions.
-5. Review the gate before writing any backend code.
+1. **Decode.** A temporary, read-only decoder for the commands the shadow cascades
+   use. Continue when every command in a live frame decodes.
+2. **Encode offscreen.** Draw the decoded cascades with Metal 4, using prebuilt
+   argument tables, and compare the depth with BG3's.
+3. **Run live.** Encode on Power Mode's workers and hand the result to the rest of the
+   frame, which stays on Metal 3.
+4. **Measure.** Keep it if depth is identical, the main thread's shadow time drops by
+   at least 60%, the uncapped frame rate rises by at least 5%, and GPU time and CPU
+   energy per frame are no higher.
+5. **Then cull triangles.** Test removing hidden shadow triangles on the GPU. It is the
+   larger possible GPU gain, and our own encoder makes it easier to add.
 
 ## Evidence
 
@@ -409,6 +508,11 @@ Local files, not in the repository:
 
 - `build/analysis/metal4-renderer/`: command table, recording sites, main thread
   breakdown, and the encoding benchmark with its results.
+- `build/analysis/metal4-renderer/live/`: the 2026-12-26 traces, the GPU capture
+  `lowercity.gputrace` and its per-pass tables. With MetalFX on, captures missed BG3's
+  passes or crashed the game inside Apple's capture tool. Turning `metalfx`,
+  `improved-display` and `max-frame-rate` off and capturing two frames of the
+  **Layer** boundary worked.
 - `build/analysis/baseline/`: stock captures and per-pass tables.
 - `build/analysis/depth-prepass/`: prepass draws by type.
 - `build/evidence/2026-12-25-main-loop/live/`: `chain1.trace` and `mfx5.trace`.
