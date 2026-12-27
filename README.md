@@ -116,7 +116,7 @@ repeated graphics work, and apply CPU and power-use optimizations. See the
 ## Requirements
 
 - M1 or newer with macOS Tahoe or newer.
-- Baldur's Gate 3 for Mac, most-up-to-date version (only the Steam version has been tested; GOG may work).
+- Baldur's Gate 3 for Mac, most-up-to-date version, from Steam or GOG (Apple's App Store version can't load BG3MFX).
 - [Homebrew](https://brew.sh/) for installation.
 
 ## Install

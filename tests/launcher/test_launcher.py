@@ -20,7 +20,9 @@ def fake_game(root, bundle_id="com.larian.bg3", payload=b"not the real game", ap
     with (app / "Contents/Info.plist").open("wb") as info:
         plistlib.dump({"CFBundleIdentifier": bundle_id, "CFBundleExecutable": "Baldur's Gate 3",
                        "CFBundleVersion": "9.9.9"}, info)
-    (app / "Contents/MacOS/Baldur's Gate 3").write_bytes(payload)
+    (app / "Contents/MacOS/Baldur's Gate 3").write_bytes(b"spawner" if gog else payload)
+    if gog:
+        (app / "Contents/MacOS/Baldur's Gate 3 GOG").write_bytes(payload)
     if app_store:
         (app / "Contents/_MASReceipt").mkdir()
         (app / "Contents/_MASReceipt/receipt").write_bytes(b"receipt")
@@ -71,6 +73,17 @@ class LauncherTests(unittest.TestCase):
                             "IMPROVED_DRAW_DISTANCE", "IMPROVED_DISPLAY", "MAX_FRAME_RATE", "SCRIPT_FIXES"):
                 self.assertIn(f"BG3MFX_FEATURE_{feature}=1", result.stdout)
 
+    def test_gog_checks_the_game_not_its_spawner_and_skips_steam(self):
+        with tempfile.TemporaryDirectory() as root:
+            payload = b"pretend supported build"
+            runtime = Path(root) / "libBG3MetalFX.dylib"
+            runtime.write_bytes(b"runtime")
+            result = self.run_launcher("--dry-run", "--game", str(fake_game(root, payload=payload, gog=True)), env={
+                "BG3MFX_TEST_SUPPORTED_SHA256": hashlib.sha256(payload).hexdigest(),
+                "BG3MFX_RUNTIME": str(runtime)})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("Steam", result.stdout)
+
     def test_features_can_be_opted_out(self):
         with tempfile.TemporaryDirectory() as root:
             payload = b"pretend supported build"
@@ -112,7 +125,7 @@ class LauncherTests(unittest.TestCase):
             self.assertIn("Mac App Store", result.stderr)
         with tempfile.TemporaryDirectory() as root:
             result = self.run_launcher("--dry-run", "--game", str(fake_game(root, gog=True)))
-            self.assertIn("GOG", result.stderr)
+            self.assertIn("isn't supported yet", result.stderr)
         with tempfile.TemporaryDirectory() as root:
             result = self.run_launcher("--dry-run", "--game", str(fake_game(root, bundle_id="com.example.other")))
             self.assertIn("isn't Baldur's Gate 3", result.stderr)
