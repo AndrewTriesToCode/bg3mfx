@@ -35,3 +35,5 @@ void BG3MFXRestoreMetalFXChoices(void);
 // The options changed the Upscaling Type or Frame Generation: retry a failed
 // upscaler after a type change, and reset Frame Generation and Temporal history.
 void BG3MFXMetalFXSelectionChanged(bool upscalingTypeChanged);
+// Serialize publishing the menu preference with asynchronous GPU fallback.
+void BG3MFXPublishScalingSelection(bool (^publish)(void));

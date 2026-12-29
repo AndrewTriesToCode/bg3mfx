@@ -15,6 +15,7 @@
 #import "features/metalfx/frame-generation/FrameInterpolation.h"
 #import "features/metalfx/spatial-upscaling/SpatialUpscaler.h"
 #import "features/metalfx/temporal-upscaling/TemporalUpscaler.h"
+#import "features/metalfx/temporal-upscaling/TemporalRecovery.h"
 #import "features/metal-hooks/MetalHooksInternal.h"
 
 // metalfx's renderer work, as metal-hooks' renderer extension
@@ -132,6 +133,7 @@ static BOOL recognizedFragment(NSString *fragment) {
 }
 static BOOL spatialFailed;
 static BOOL temporalFailed;
+static TemporalRecovery temporalRecovery;
 // A frame whose inputs or composition Frame Generation cannot reproduce turns it
 // off without closing the game: the selected upscaler keeps running, and frames
 // already rendered into stand-ins are presented unpaired. Clearing the Frame
@@ -173,15 +175,16 @@ static void encodeGeneratedPair(id<MTLCommandBuffer> buffer, NSDictionary *reque
 // TAA and FSR, which the menu has already set up underneath, render instead
 // (see dispatch and suppressTemporalTAA), and the menu selects AMD FSR 1.0.
 static void failFeature(BOOL temporal, NSString *reason) {
+    BOOL menu;
     { std::lock_guard<std::recursive_mutex> lock(guard());
       if (temporal ? temporalFailed : spatialFailed) return;
-      if (temporal) temporalFailed = YES; else spatialFailed = YES; }
+      if (temporal) temporalFailed = YES; else spatialFailed = YES;
+      menu = BG3MFXFallBackToFSR(); }
     if (temporal) temporalResetPending = true;
     NSString *feature = temporal ? @"Temporal" : @"Spatial";
     if (![reason isKindOfClass:NSString.class] || reason.length == 0)
         reason = @"MetalFX could not initialize or validate the requested frame.";
     NSString *message = [[@"MetalFX " stringByAppendingString:feature] stringByAppendingFormat:@" stopped: %@",reason];
-    BOOL menu = BG3MFXFallBackToFSR();
     BG3MFXFail(message,[NSString stringWithFormat:@"MetalFX %@ is off",feature],[reason stringByAppendingString:menu ?
         [NSString stringWithFormat:@"\n\nUpscaling Type is now AMD FSR 1.0. To retry, choose MetalFX %@ in Video options.",feature] :
         @"\n\nThe game continues with AMD FSR 1.0 upscaling. To retry, choose another Upscaling Type "
@@ -201,11 +204,16 @@ void BG3MFXMetalFXSelectionChanged(bool upscalingTypeChanged) {
     if (upscalingTypeChanged) {
         std::lock_guard<std::recursive_mutex> lock(guard());
         spatialFailed = temporalFailed = NO;
+        temporalRecovery.selectionChanged();
     }
     resetFrameGeneration();
     // Changing either way starts the next enabled run with fresh history.
     extern void BG3MFXResetTemporalHistory(void);
     BG3MFXResetTemporalHistory();
+}
+void BG3MFXPublishScalingSelection(bool (^publish)(void)) {
+    std::lock_guard<std::recursive_mutex> lock(guard());
+    BG3MFXMetalFXSelectionChanged(publish());
 }
 static NSString *scalerKey(id<MTLDevice> device, NSUInteger iw, NSUInteger ih, NSUInteger ow, NSUInteger oh) {
     return [NSString stringWithFormat:@"%p:%lu:%lu:%lu:%lu",(__bridge void *)device,iw,ih,ow,oh];
@@ -290,6 +298,41 @@ static NSMutableDictionary *temporalUpscalerCache() {
 // sizes wait to settle and such scalers stay cached for reuse. Taller ones are
 // freed, so they are evicted once another size is rendered.
 static constexpr NSUInteger TemporalLeakedOutputHeight = 1512;
+static void temporalCompletion(uint64_t attempt, NSString *key, MTLCommandBufferStatus status, NSError *error) {
+    if (status == MTLCommandBufferStatusCompleted) return;
+    {
+        std::lock_guard<std::recursive_mutex> lock(guard());
+        if (temporalFailed) return;
+        auto action = temporalRecovery.completion(attempt,status,error);
+        NSString *detail = nil;
+        if (action == TemporalRecovery::Retry || action == TemporalRecovery::FallBack) {
+            detail = [NSString stringWithFormat:@"%@, %@ (%ld), status %ld: %@",
+                @"Metal 4", error.domain ?: @"no error domain", (long)error.code, (long)status,
+                error.localizedDescription ?: @"Temporal commands did not complete."];
+        }
+        switch (action) {
+            case TemporalRecovery::Ignore: return;
+            case TemporalRecovery::ResetHistory:
+                temporalResetPending = true;
+                return;
+            case TemporalRecovery::Retry: {
+                temporalResetPending = true;
+                resetFrameGeneration();
+                // Smaller scalers leak on recreation. Reset their history in place.
+                BG3MFXTemporalUpscaler *scaler = temporalUpscalerCache()[key];
+                if (scaler.outputHeight > TemporalLeakedOutputHeight)
+                    [temporalUpscalerCache() removeObjectForKey:key];
+                BG3MFXFail([@"MetalFX Temporal timed out. Retrying once with fresh history. " stringByAppendingString:detail],nil,nil);
+                return;
+            }
+            case TemporalRecovery::FallBack:
+                // Keep the generation check and preference update under the same
+                // recursive lock. A delayed callback must never undo a new choice.
+                failTemporal(detail);
+                return;
+        }
+    }
+}
 static BOOL temporalSizeSettled(NSString *key) {
     static PendingSize pending;
     return sizeSettled(key,temporalUpscalerCache(),pending);
@@ -343,15 +386,15 @@ static BOOL upscaleTemporal(id<MTLCommandBuffer> buffer, NSDictionary *inputs, i
     parameters.reset |= nativeAAWarmup || temporalResetPending.exchange(false);
     NSString *key = scalerKey(buffer.device,color.width,color.height,destination.width,destination.height);
     BG3MFXTemporalUpscaler *upscaler;
-    { std::lock_guard<std::recursive_mutex> lock(guard()); upscaler = temporalUpscalerCache()[key]; }
+    uint64_t attempt;
+    { std::lock_guard<std::recursive_mutex> lock(guard());
+      attempt = temporalRecovery.generation;
+      upscaler = temporalUpscalerCache()[key]; }
     NSError *error = nil;
     if (!upscaler) {
         upscaler = [[BG3MFXTemporalUpscaler alloc] initWithDevice:buffer.device inputWidth:color.width
             inputHeight:color.height outputWidth:destination.width outputHeight:destination.height error:&error];
         if (upscaler) {
-            upscaler.gpuFailureHandler=^(NSError *gpuError) {
-                failTemporal(gpuError.localizedDescription ?: @"Metal 4 could not complete temporal scaling commands.");
-            };
 #ifdef BG3MFX_STANDALONE_TEST_HOOKS
             temporalScalersCreated.fetch_add(1);
 #endif
@@ -381,6 +424,9 @@ static BOOL upscaleTemporal(id<MTLCommandBuffer> buffer, NSDictionary *inputs, i
           } }
         for (BG3MFXTemporalUpscaler *previous in idle) [previous releaseIdleResources];
     }
+    upscaler.gpuFailureHandler = ^(NSError *gpuError) {
+        temporalCompletion(attempt,key,MTLCommandBufferStatusError,gpuError);
+    };
     BOOL encoded = upscaler && [upscaler encodeColor:color deviceDepth:depth motion:motion parameters:parameters
         destination:destination commandBuffer:buffer error:&error];
     if (encoded) {
@@ -394,8 +440,7 @@ static BOOL upscaleTemporal(id<MTLCommandBuffer> buffer, NSDictionary *inputs, i
         if (nativeAAWarmup) [upscaler resetHistory];
     }
     if (encoded) [buffer addCompletedHandler:^(id<MTLCommandBuffer> completed) {
-        if (completed.status != MTLCommandBufferStatusCompleted)
-            failTemporal(completed.error.localizedDescription ?: @"Metal could not complete temporal scaling commands.");
+        temporalCompletion(attempt,key,completed.status,completed.error);
     }];
     else failTemporal(error.localizedDescription ?: @"MetalFX could not encode the temporal frame.");
     return encoded;

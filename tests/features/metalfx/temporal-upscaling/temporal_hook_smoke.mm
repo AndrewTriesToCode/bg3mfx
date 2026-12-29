@@ -2,6 +2,27 @@
 #import <Metal/Metal.h>
 #include <dlfcn.h>
 #include <cmath>
+#import "features/metalfx/temporal-upscaling/TemporalRecovery.h"
+
+static bool checkRecovery() {
+    TemporalRecovery state;
+    auto initial = state.generation;
+    NSError *timeout = [NSError errorWithDomain:MTLCommandBufferErrorDomain code:MTLCommandBufferErrorTimeout userInfo:nil];
+    NSError *fault = [NSError errorWithDomain:MTLCommandBufferErrorDomain code:MTLCommandBufferErrorPageFault userInfo:nil];
+    if (state.completion(initial,MTLCommandBufferStatusNotEnqueued,nil) != TemporalRecovery::ResetHistory ||
+        state.completion(initial,MTLCommandBufferStatusError,fault) != TemporalRecovery::FallBack ||
+        state.completion(initial,MTLCommandBufferStatusError,timeout) != TemporalRecovery::Retry ||
+        state.completion(initial,MTLCommandBufferStatusError,timeout) != TemporalRecovery::Ignore ||
+        state.completion(state.generation,MTLCommandBufferStatusError,timeout) != TemporalRecovery::FallBack) return false;
+    auto previous = state.generation;
+    state.selectionChanged();
+    if (state.completion(previous,MTLCommandBufferStatusError,fault) != TemporalRecovery::Ignore ||
+        state.completion(previous,MTLCommandBufferStatusError,timeout) != TemporalRecovery::Ignore ||
+        state.completion(previous,MTLCommandBufferStatusNotEnqueued,nil) != TemporalRecovery::Ignore ||
+        state.retried) return false;
+    NSError *queueTimeout = [NSError errorWithDomain:MTL4CommandQueueErrorDomain code:MTL4CommandQueueErrorTimeout userInfo:nil];
+    return state.completion(state.generation,MTLCommandBufferStatusError,queueTimeout) == TemporalRecovery::Retry;
+}
 
 static id<MTLTexture> texture(id<MTLDevice> device, NSUInteger size, MTLPixelFormat format, MTLTextureUsage usage) {
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:size height:size mipmapped:NO];
@@ -10,6 +31,7 @@ static id<MTLTexture> texture(id<MTLDevice> device, NSUInteger size, MTLPixelFor
 }
 int main(int argc, char **argv) {
     @autoreleasepool {
+        if (!checkRecovery()) { fputs("Temporal timeout recovery failed\n",stderr); return 21; }
         if (argc != 2) return 1;
         setenv("BG3MFX_ENABLE","1",1);
         setenv("BG3MFX_FEATURE_METALFX","1",1);

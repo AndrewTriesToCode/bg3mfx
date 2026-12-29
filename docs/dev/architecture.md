@@ -101,6 +101,12 @@ adapter supplied the opposite displacement in both framebuffer axes, preventing
 correct temporal reconstruction. The analytic reconstruction test and captured
 depth registration establish this conversion.
 
+A discarded command buffer resets Temporal history. The first GPU timeout per
+upscaler selection resets history and retries, evicting the scaler only above
+1512 pixels to avoid the small-output leak. A second timeout or a different GPU
+failure falls back to FSR. The renderer guard serializes the attempt check and
+fallback preference update with menu selection. Old completions are ignored.
+
 Spatial and Temporal require Metal 4 MetalFX and use `MTL4FXSpatialScaler` and
 `MTL4FXTemporalScaler`. Initialization checks `supportsMetal4FX:` and reports
 a feature failure if unsupported. A dedicated Metal 4 queue waits on
