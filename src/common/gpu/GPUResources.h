@@ -43,8 +43,11 @@ NS_ASSUME_NONNULL_BEGIN
 // Set by the runtime: whether committing `buffer` reaches its commit hook,
 // which then calls BG3MFXMetal4BridgeCommitted. Unset or NO: submit at once.
 extern "C" BOOL (*_Nullable BG3MFXMetal4CommitHooked)(id<MTLCommandBuffer> buffer);
-// Call right after committing a Metal 3 command buffer: submits the Metal 4
-// work bridges recorded into it. A no-op for buffers without any.
+// Defer temporal encoding until the game actually submits this buffer.
+// The block must not retain the game buffer.
+extern "C" void BG3MFXOnCommit(id<MTLCommandBuffer> buffer, void (^submit)(void));
+// After the game commits, submit deferred Temporal and Metal 4 work.
+// A no-op for buffers without either.
 extern "C" void BG3MFXMetal4BridgeCommitted(id<MTLCommandBuffer> buffer);
 // Call when a queue returns a command buffer, before recording into it.
 // Drivers can recycle buffers without deallocating their associated objects;

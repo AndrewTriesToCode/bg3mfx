@@ -117,8 +117,21 @@ static NSError *resourceError(NSString *reason) {
 }
 - (void)dealloc { [self abandon]; }
 @end
-static char pendingSubmissionsKey;
+static char pendingSubmissionsKey, temporalWorkKey;
+extern "C" void BG3MFXOnCommit(id<MTLCommandBuffer> buffer, void (^submit)(void)) {
+    NSMutableArray *work=objc_getAssociatedObject(buffer,&temporalWorkKey);
+    if (!work) {
+        work=[NSMutableArray array];
+        objc_setAssociatedObject(buffer,&temporalWorkKey,work,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [work addObject:[submit copy]];
+}
 extern "C" void BG3MFXMetal4BridgeCommitted(id<MTLCommandBuffer> buffer) {
+    NSArray *work=objc_getAssociatedObject(buffer,&temporalWorkKey);
+    if (work) {
+        objc_setAssociatedObject(buffer,&temporalWorkKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        for (void (^submit)(void) in work) submit();
+    }
     BG3MFXMetal4Batch *batch=objc_getAssociatedObject(buffer,&pendingSubmissionsKey);
     NSArray<BG3MFXMetal4Pending *> *pending=batch.submissions;
     if (!pending) return;
@@ -130,6 +143,8 @@ extern "C" void BG3MFXMetal4BridgeCommitted(id<MTLCommandBuffer> buffer) {
     }
 }
 extern "C" void BG3MFXMetal4BridgeBufferCreated(id<MTLCommandBuffer> buffer) {
+    if (objc_getAssociatedObject(buffer,&temporalWorkKey))
+        objc_setAssociatedObject(buffer,&temporalWorkKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     BG3MFXMetal4Batch *batch=objc_getAssociatedObject(buffer,&pendingSubmissionsKey);
     if (!batch) return;
     [batch abandon];

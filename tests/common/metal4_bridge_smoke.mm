@@ -155,8 +155,7 @@ int main() { @autoreleasepool {
     id<MTLComputePipelineState> fill=[device newComputePipelineStateWithFunction:[library newFunctionWithName:@"Fill"] error:&error];
     if(!fill) return 3;
     id<MTLCommandQueue> queue=[device newCommandQueue];
-    // Pass 0 submits Metal 4 work at once (no runtime commit hook); pass 1
-    // defers it until the Metal 3 buffer is committed, as the runtime does.
+    // Compare standalone encoding with the deferred game commit path.
     for(int deferred=0;deferred<2;++deferred) {
     BG3MFXMetal4CommitHooked=deferred ? [](id<MTLCommandBuffer>)->BOOL { return YES; } : nullptr;
     pipeline=[[BG3MFXPipeline alloc] initWithDevice:device inputWidth:256 inputHeight:128
@@ -164,7 +163,7 @@ int main() { @autoreleasepool {
         motionFormat:MTLPixelFormatRG16Float outputFormat:MTLPixelFormatRGBA16Float error:&error];
     if(!pipeline) { fprintf(stderr,"%s\n",error.description.UTF8String);return 2; }
     NSMutableArray *buffers=[NSMutableArray array], *readbacks=[NSMutableArray array];
-    if (!pipeline.usesMetal4) return 16;
+    if (pipeline.usesMetal4 == BG3MFXTemporalMetal3()) return 16;
     for(unsigned frame=0;frame<8;++frame) { @autoreleasepool {
         id<MTLTexture> inputs[3];
         MTLPixelFormat formats[]={MTLPixelFormatRGBA16Float,MTLPixelFormatR32Float,MTLPixelFormatRG16Float};
@@ -203,7 +202,7 @@ int main() { @autoreleasepool {
             }
         }
     }
-    printf("Metal4 bridge (%s submission): eight in-flight GPU producers, scalers and consumers passed after backend destruction.\n",
+    printf("Temporal (%s submission): eight in-flight GPU producers, scalers and consumers passed after backend destruction.\n",
         deferred ? "deferred" : "immediate");
     }
     // BG3 can replace its render targets at the same size (live: save loads).
@@ -240,32 +239,37 @@ int main() { @autoreleasepool {
     // GPU feedback releases each submission's references shortly after completion.
     for(unsigned wait=0;wait<100 && (replaced[0] || replaced[1] || replaced[2]);++wait) [NSThread sleepForTimeInterval:0.01];
     if(replaced[0] || replaced[1] || replaced[2]) {
-        fprintf(stderr,"The Metal 4 residency set kept replaced same-size inputs alive\n");return 10;
+        fprintf(stderr,"Temporal kept replaced same-size inputs alive\n");return 10;
     }
-    puts("Metal4 bridge: inputs replaced at the same size were released after 40 submissions.");
-    // A buffer BG3 drops without committing never signals. Its Metal 4 work
-    // must not wait on it (stalling every later submission for 4 s), yet must
-    // still run before the next submission (MetalFX stalls otherwise), and its
-    // slot and references must be released.
+    puts("Temporal: inputs replaced at the same size were released after 40 submissions.");
+    // Drop repeated frames. No abandoned buffer, input or pool lease may
+    // survive, and no discarded work should block the next real submission.
     __weak id<MTLTexture> abandoned[3];
-    @autoreleasepool {
+    __weak id<MTLTexture> reusable;
+    for (unsigned n=0; n<5; ++n) @autoreleasepool {
         NSMutableArray *inputs=[NSMutableArray array]; makeInputs(inputs);
         for(unsigned i=0;i<3;++i) abandoned[i]=inputs[i];
         id<MTLCommandBuffer> b=[queue commandBuffer];
         BG3MFXFrameParameters p={};p.motionScaleX=p.motionScaleY=1;p.depthReversed=YES;
-        if(![pipeline encodeColor:inputs[0] depth:inputs[1] motion:inputs[2] parameters:p commandBuffer:b error:nil]) return 11;
+        BG3MFXFrame *frame=[pipeline encodeColor:inputs[0] depth:inputs[1] motion:inputs[2] parameters:p commandBuffer:b error:nil];
+        if (!frame) return 11;
+        if (BG3MFXTemporalMetal3() && n && frame.rendered != reusable) {
+            fprintf(stderr,"A dropped frame stranded a pooled output texture\n"); return 19;
+        }
+        reusable=frame.rendered;
+        if (n%2) BG3MFXMetal4BridgeBufferCreated(b);
     }
     CFTimeInterval started=CACurrentMediaTime();
     for(unsigned frame=0;frame<40;++frame) if(!run(second)) {
-        fprintf(stderr,"A submission after an uncommitted buffer failed (stalled Metal 4 queue)\n");return 12;
+        fprintf(stderr,"A submission after an uncommitted buffer failed (stalled temporal queue)\n");return 12;
     }
     double elapsed=CACurrentMediaTime()-started;
     for(unsigned wait=0;wait<100 && (abandoned[0] || abandoned[1] || abandoned[2]);++wait) [NSThread sleepForTimeInterval:0.01];
     if(abandoned[0] || abandoned[1] || abandoned[2]) {
-        fprintf(stderr,"An uncommitted buffer's Metal 4 submission kept its inputs alive\n");return 13;
+        fprintf(stderr,"An uncommitted buffer kept its inputs alive\n");return 13;
     }
     if(elapsed>2) { fprintf(stderr,"Submissions after an uncommitted buffer took %.1f s\n",elapsed);return 14; }
-    printf("Metal4 bridge: an uncommitted buffer's work ran without its wait; 40 later submissions took %.2f s.\n",elapsed);
+    printf("Temporal: dropped an uncommitted frame; 40 later submissions took %.2f s.\n",elapsed);
     if (!finalAbandon(device)) return 15;
     puts("Metal4 bridge: final abandoned work completed and released its owner and payload without another submission.");
     if (!reversedAbandon(device,false) || !reversedAbandon(device,true)) {

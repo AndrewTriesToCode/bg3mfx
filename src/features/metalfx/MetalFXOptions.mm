@@ -1,6 +1,7 @@
 #include "common/native/SupportedBuild.h"
 #import "common/Notice.h"
 #import "features/metalfx/MetalFX.h"
+#import "common/gpu/MetalFXPipeline.h"
 #import "features/custom-menu/CustomMenu.h"
 #import "features/metalfx/ultra-performance/UltraPerformance.h"
 #import "features/metalfx/cas-sharpening/CASSharpening.h"
@@ -68,7 +69,7 @@ bool bg3VSyncOn() {
 }
 void publishSettings(void *manager) { at<void (*)(void *, bool)>(Native().PublishSettings)(manager, false); }
 bool frameGenerationSupported() {
-    static bool supported = [MTLFXFrameInterpolatorDescriptor supportsMetal4FX:MTLCreateSystemDefaultDevice()];
+    static bool supported = !BG3MFXTemporalMetal3() && [MTLFXFrameInterpolatorDescriptor supportsMetal4FX:MTLCreateSystemDefaultDevice()];
     return supported;
 }
 // The Anti-Aliasing combo value labelled "TAA", or -1.

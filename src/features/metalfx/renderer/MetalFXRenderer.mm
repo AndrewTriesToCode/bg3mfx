@@ -307,7 +307,7 @@ static void temporalCompletion(uint64_t attempt, NSString *key, MTLCommandBuffer
         NSString *detail = nil;
         if (action == TemporalRecovery::Retry || action == TemporalRecovery::FallBack) {
             detail = [NSString stringWithFormat:@"%@, %@ (%ld), status %ld: %@",
-                @"Metal 4", error.domain ?: @"no error domain", (long)error.code, (long)status,
+                BG3MFXTemporalMetal3() ? @"Metal 3" : @"Metal 4", error.domain ?: @"no error domain", (long)error.code, (long)status,
                 error.localizedDescription ?: @"Temporal commands did not complete."];
         }
         switch (action) {

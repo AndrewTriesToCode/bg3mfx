@@ -45,6 +45,19 @@ class LauncherTests(unittest.TestCase):
             self.assertIn("isn't supported yet", result.stderr)
             self.assertIn("9.9.9", result.stderr)
 
+    def test_temporal_backend_is_opt_in(self):
+        with tempfile.TemporaryDirectory() as root:
+            payload = b"supported"
+            game = fake_game(root, payload=payload)
+            runtime = Path(root) / "libBG3MetalFX.dylib"
+            runtime.write_bytes(b"runtime")
+            for value in ("0", "1"):
+                result = self.run_launcher("--dry-run", "--game", str(game), env={
+                    "BG3MFX_TEST_SUPPORTED_SHA256": hashlib.sha256(payload).hexdigest(),
+                    "BG3MFX_RUNTIME": str(runtime), "BG3MFX_TEMPORAL_METAL3": value})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual("BG3MFX_TEMPORAL_METAL3=1" in result.stdout, value == "1")
+
     def test_supported_build_prepares_injection_without_starting(self):
         with tempfile.TemporaryDirectory() as root:
             payload = b"pretend supported build"

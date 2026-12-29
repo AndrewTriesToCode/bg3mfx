@@ -13,9 +13,11 @@ auxiliary views retain BG3's TAA. Upscaled scenes use quality-dependent
 (8–128) for its render scale;
 other views keep the native eight-phase table.
 BG3's `FSR_Tonemap` draw is skipped as for
-[Spatial](../spatial-upscaling/README.md). With the Metal 4 scaler, the
-MetalFX work is submitted to its own queue once BG3 commits the frame's command
-buffer (see [architecture](../../../../docs/dev/architecture.md)).
+[Spatial](../spatial-upscaling/README.md). Metal 4 is the default. For repeated Metal 4 queue timeouts,
+`BG3MFX_TEMPORAL_METAL3=1 bg3mfx` runs Temporal on a private Metal 3 queue
+and disables Frame Generation for that launch. This is experimental. The
+first timeout retries once per selection. See
+[architecture](../../../../docs/dev/architecture.md) for submission and recovery.
 
 The feature implementation is in
 [`TemporalUpscaler.mm`](../../../../src/features/metalfx/temporal-upscaling/TemporalUpscaler.mm),

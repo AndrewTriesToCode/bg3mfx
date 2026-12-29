@@ -107,9 +107,20 @@ upscaler selection resets history and retries, evicting the scaler only above
 failure falls back to FSR. The renderer guard serializes the attempt check and
 fallback preference update with menu selection. Old completions are ignored.
 
-Spatial and Temporal require Metal 4 MetalFX and use `MTL4FXSpatialScaler` and
-`MTL4FXTemporalScaler`. Initialization checks `supportsMetal4FX:` and reports
-a feature failure if unsupported. A dedicated Metal 4 queue waits on
+Temporal defaults to `MTL4FXTemporalScaler`. Launch with
+`BG3MFX_TEMPORAL_METAL3=1 bg3mfx` for the optional `MTLFXTemporalScaler`
+backend. Frame Generation is unavailable for that process because mixing the
+two paths produced mismatched generated frames in offscreen tests. The saved
+Frame Generation preference is unchanged. Encoding directly into a game buffer that
+is later discarded can pin the buffer and its textures. For hooked buffers,
+record a ready signal and a completion wait in the game buffer. Only once BG3
+commits, encode the scaler on a private Metal 3 queue between the matching wait
+and signal. Dropped or recycled buffers discard the closure without encoding.
+The closure owns the inputs and output, never the game buffer. Failure handlers
+release the other queue's wait. Standalone clients without the game hook encode
+directly and must commit their buffers.
+
+Spatial and default Temporal check `supportsMetal4FX:`. A dedicated Metal 4 queue waits on
 an event signaled after BG3 produces the scaler inputs, then signals another
 event that BG3's original Metal 3 buffer waits on before consuming the output.
 The Metal 4 work is recorded during BG3's encoding but submitted from the

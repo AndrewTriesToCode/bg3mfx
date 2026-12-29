@@ -44,7 +44,7 @@ $(BIN_DIR)/spatial-hook-smoke: tests/features/metalfx/spatial-upscaling/spatial_
 $(BIN_DIR)/new-character-crash-fix-smoke: tests/features/new-character-crash-fix/new_character_crash_fix_smoke.mm | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) $< -framework Foundation -framework Metal -o $@
 
-$(BIN_DIR)/temporal-hook-smoke: tests/features/metalfx/temporal-upscaling/temporal_hook_smoke.mm | $(BIN_DIR)
+$(BIN_DIR)/temporal-hook-smoke: tests/features/metalfx/temporal-upscaling/temporal_hook_smoke.mm src/features/metalfx/temporal-upscaling/TemporalRecovery.h | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) $< -framework Foundation -framework Metal -o $@
 
 $(BIN_DIR)/temporal-replay-smoke: tests/features/metalfx/temporal-upscaling/temporal_replay_smoke.mm src/common/gpu/MetalFXPipeline.mm src/common/gpu/GPUResources.mm src/common/gpu/MetalFXPipeline.h src/common/gpu/GPUResources.h | $(BIN_DIR)
@@ -120,6 +120,7 @@ RUNTIME_SOURCES = \
 # after the other files' static initializers (dyld runs them in link order).
 
 RUNTIME_HEADERS = \
+	src/features/metalfx/temporal-upscaling/TemporalRecovery.h \
 	$(SUPPORTED_BUILD) \
 	src/common/Feature.h \
 	src/common/Notice.h \
@@ -203,8 +204,10 @@ test: $(BIN_DIR)/supported-build-smoke $(BIN_DIR)/power-mode-smoke $(BIN_DIR)/sc
 	$(BIN_DIR)/frame-interpolation-smoke
 	BG3MFX_TEST_DIRECT_INPUTS=1 $(BIN_DIR)/frame-interpolation-smoke
 	$(BIN_DIR)/metal4-bridge-smoke
+	BG3MFX_TEMPORAL_METAL3=1 $(BIN_DIR)/metal4-bridge-smoke
 	$(BIN_DIR)/temporal-jitter-smoke
 	$(BIN_DIR)/metalfx-smoke
+	BG3MFX_TEMPORAL_METAL3=1 $(BIN_DIR)/metalfx-smoke
 	$(BIN_DIR)/cas-rule-smoke
 	mkdir -p "$(EVIDENCE_DIR)"
 	quality_evidence=$$(mktemp -d "$(EVIDENCE_DIR)/$$(date +%F)-temporal-quality-XXXXXX"); \
@@ -220,6 +223,7 @@ test: $(BIN_DIR)/supported-build-smoke $(BIN_DIR)/power-mode-smoke $(BIN_DIR)/sc
 	$(BIN_DIR)/spatial-hook-smoke $(BIN_DIR)/libBG3MetalFXTest.dylib tonemap
 	BG3MFX_TEST_ERRORS_STDERR=1 $(BIN_DIR)/spatial-hook-smoke $(BIN_DIR)/libBG3MetalFXTest.dylib bad-format
 	$(BIN_DIR)/temporal-hook-smoke $(BIN_DIR)/libBG3MetalFXTest.dylib
+	BG3MFX_TEMPORAL_METAL3=1 $(BIN_DIR)/temporal-hook-smoke $(BIN_DIR)/libBG3MetalFXTest.dylib
 	$(BIN_DIR)/new-character-crash-fix-smoke $(BIN_DIR)/libBG3MetalFX.dylib
 
 # These exercise the development launch helper, not rendering acceptance.
