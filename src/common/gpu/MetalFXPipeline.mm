@@ -2,9 +2,18 @@
 #import "common/gpu/GPUResources.h"
 #import <MetalFX/MetalFX.h>
 #include <algorithm>
+#include <mutex>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+
+BOOL BG3MFXTemporalMetal3(void) {
+    static const bool enabled = [] {
+        const char *value = getenv("BG3MFX_TEMPORAL_METAL3");
+        return value && !strcmp(value,"1");
+    }();
+    return enabled;
+}
 
 @interface BG3MFXFrame ()
 @property(nonatomic, readwrite) id<MTLTexture> rendered;
@@ -20,7 +29,9 @@ static void failure(NSError **error, NSString *message) {
 
 @implementation BG3MFXPipeline {
     id<MTLDevice> _device;
-    id<MTL4FXTemporalScaler> _temporal;
+    id<MTLFXTemporalScalerBase> _temporal;
+    id<MTLCommandQueue> _temporalQueue;
+    std::mutex _submissionLock;
     BG3MFXMetal4Bridge *_bridge;
     BG3MFXTexturePool *_outputs;
     id<MTL4FXSpatialScaler> _spatial;
@@ -54,10 +65,15 @@ static void failure(NSError **error, NSString *message) {
         (double)outputWidth / width > 3 || (double)outputHeight / height > 3) {
         failure(error, @"Unsupported input/output dimensions"); return nil;
     }
-    NSError *compilerError=nil;
-    id<MTL4Compiler> compiler=[device newCompilerWithDescriptor:[MTL4CompilerDescriptor new] error:&compilerError];
-    if (!compiler) { failure(error,compilerError.localizedDescription ?: @"Could not create the Metal 4 compiler"); return nil; }
+    id<MTL4Compiler> compiler=nil;
+    if (mode == BG3MFXScalingModeSpatial || !BG3MFXTemporalMetal3()) {
+        NSError *compilerError=nil;
+        compiler=[device newCompilerWithDescriptor:[MTL4CompilerDescriptor new] error:&compilerError];
+        if (!compiler) { failure(error,compilerError.localizedDescription ?: @"Could not create the Metal 4 compiler"); return nil; }
 
+        _bridge = [[BG3MFXMetal4Bridge alloc] initWithDevice:device label:@"BG3MFX upscaling" error:&compilerError];
+        if (!_bridge) { failure(error,@"Could not create the Metal 4 upscaling queue"); return nil; }
+    }
     if (mode == BG3MFXScalingModeSpatial) {
         if (![MTLFXSpatialScalerDescriptor supportsMetal4FX:device]) {
             failure(error, @"This GPU does not support Metal 4 MetalFX spatial upscaling"); return nil;
@@ -74,8 +90,8 @@ static void failure(NSError **error, NSString *message) {
         _spatial = [descriptor newSpatialScalerWithDevice:device compiler:compiler];
         if (!_spatial) { failure(error, @"MetalFX could not create the spatial scaler for these formats"); return nil; }
     } else {
-        if (![MTLFXTemporalScalerDescriptor supportsMetal4FX:device]) {
-            failure(error, @"This GPU does not support Metal 4 MetalFX temporal upscaling"); return nil;
+        if (!(compiler ? [MTLFXTemporalScalerDescriptor supportsMetal4FX:device] : [MTLFXTemporalScalerDescriptor supportsDevice:device])) {
+            failure(error, @"This GPU does not support MetalFX temporal upscaling"); return nil;
         }
         MTLFXTemporalScalerDescriptor *descriptor = [MTLFXTemporalScalerDescriptor new];
         descriptor.inputWidth = width; descriptor.inputHeight = height;
@@ -84,12 +100,10 @@ static void failure(NSError **error, NSString *message) {
         descriptor.motionTextureFormat = motionFormat; descriptor.outputTextureFormat = outputFormat;
         descriptor.autoExposureEnabled = NO;
         descriptor.requiresSynchronousInitialization = YES;
-        _temporal = [descriptor newTemporalScalerWithDevice:device compiler:compiler];
+        if (compiler) _temporal = [descriptor newTemporalScalerWithDevice:device compiler:compiler];
+        else _temporal = [descriptor newTemporalScalerWithDevice:device];
         if (!_temporal) { failure(error, @"MetalFX could not create the temporal scaler for these formats"); return nil; }
     }
-    _bridge = [[BG3MFXMetal4Bridge alloc] initWithDevice:device label:@"BG3MFX upscaling" error:&compilerError];
-    if (!_bridge) { failure(error,@"Could not create the Metal 4 upscaling queue"); return nil; }
-
     _device = device;
     _inputWidth = width; _inputHeight = height;
     _outputWidth = outputWidth; _outputHeight = outputHeight;
@@ -103,7 +117,7 @@ static void failure(NSError **error, NSString *message) {
     return self;
 }
 
-- (BOOL)usesMetal4 { return YES; }
+- (BOOL)usesMetal4 { return _bridge != nil; }
 - (void)resetHistory { _reset = YES; }
 - (void)releaseIdleResources { [_bridge releaseResidency]; }
 
@@ -169,31 +183,68 @@ static void failure(NSError **error, NSString *message) {
         _spatial.colorTexture = nil; _spatial.outputTexture = nil;
         if (!encoded) return nil;
     } else {
-        _temporal.colorTexture = color;
-        _temporal.depthTexture = depth;
-        _temporal.motionTexture = motion;
-        _temporal.outputTexture = output;
-        _temporal.jitterOffsetX = parameters.jitterX;
-        _temporal.jitterOffsetY = parameters.jitterY;
-        _temporal.motionVectorScaleX = parameters.motionScaleX;
-        _temporal.motionVectorScaleY = parameters.motionScaleY;
-        _temporal.depthReversed = parameters.depthReversed;
-        _temporal.preExposure = 1.0f;
-        _temporal.reset = _reset || parameters.reset;
-        // GPU-only bridge: producer passes -> Metal 4 FX -> native consumers.
-        id<MTL4FXTemporalScaler> scaler=_temporal;
-        BOOL encoded=[_bridge encodeIntoBuffer:buffer allocations:@[color,depth,motion,output] retained:@[scaler]
+        parameters.reset |= _reset;
+        if (_bridge) {
+            // The default path also supports frame interpolation.
+            BOOL encoded=[_bridge encodeIntoBuffer:buffer allocations:@[color,depth,motion,output] retained:@[_temporal]
                 encode:^(id<MTL4CommandBuffer> commands) {
-                    commands.label=@"BG3 Metal 4 Temporal upscale"; [scaler encodeToCommandBuffer:commands];
+                    [self encodeTemporal:color depth:depth motion:motion output:output parameters:parameters into:commands];
                 } failure:self.gpuFailureHandler error:error];
-        // The scaler retains its textures, which would keep a cached size's last
-        // BG3 render targets alive after a resize. Encoding is done, and the
-        // command buffer (or the Metal 4 bridge) keeps them until the GPU finishes.
-        _temporal.colorTexture = nil; _temporal.depthTexture = nil;
-        _temporal.motionTexture = nil; _temporal.outputTexture = nil;
-        if (!encoded) { [self resetHistory]; return nil; }
+            if (!encoded) { [self resetHistory]; return nil; }
+        } else if (!BG3MFXMetal4CommitHooked || !BG3MFXMetal4CommitHooked(buffer)) {
+            // Standalone callers submit their own command buffers.
+            [self encodeTemporal:color depth:depth motion:motion output:output parameters:parameters into:buffer];
+        } else {
+            // MetalFX can retain a buffer forever if it is encoded but never committed.
+            // Record only the synchronization points now, not the scaler commands.
+            if (!_temporalQueue) _temporalQueue = [_device newCommandQueue];
+            id<MTLSharedEvent> event = [_device newSharedEvent];
+            // Use the descriptor API so the game's commandBuffer hook does
+            // not treat this private submission as the start of a game frame.
+            id<MTLCommandBuffer> work = [_temporalQueue commandBufferWithDescriptor:[MTLCommandBufferDescriptor new]];
+            if (!event || !work) { failure(error, @"Could not allocate temporal command resources"); return nil; }
+            [buffer encodeSignalEvent:event value:1];
+            [buffer encodeWaitForEvent:event value:2];
+            [buffer addCompletedHandler:^(id<MTLCommandBuffer> game) {
+                if (game.error && event.signaledValue < 1) event.signaledValue = 1;
+            }];
+            void (^report)(NSError *) = self.gpuFailureHandler;
+            BG3MFXOnCommit(buffer, ^{
+                std::lock_guard<std::mutex> lock(self->_submissionLock);
+                [work encodeWaitForEvent:event value:1];
+                [self encodeTemporal:color depth:depth motion:motion output:output parameters:parameters into:work];
+                [work encodeSignalEvent:event value:2];
+                [work addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+                    if (completed.error) {
+                        if (event.signaledValue < 2) event.signaledValue = 2;
+                        if (report) report(completed.error);
+                    }
+                }];
+                [work commit];
+            });
+        }
     }
     _reset = NO;
     return frame;
+}
+
+- (void)encodeTemporal:(id<MTLTexture>)color depth:(id<MTLTexture>)depth motion:(id<MTLTexture>)motion
+                output:(id<MTLTexture>)output parameters:(BG3MFXFrameParameters)parameters
+                  into:(id)buffer {
+    _temporal.colorTexture = color;
+    _temporal.depthTexture = depth;
+    _temporal.motionTexture = motion;
+    _temporal.outputTexture = output;
+    _temporal.jitterOffsetX = parameters.jitterX;
+    _temporal.jitterOffsetY = parameters.jitterY;
+    _temporal.motionVectorScaleX = parameters.motionScaleX;
+    _temporal.motionVectorScaleY = parameters.motionScaleY;
+    _temporal.depthReversed = parameters.depthReversed;
+    _temporal.preExposure = 1.0f;
+    _temporal.reset = parameters.reset;
+    if (_bridge) [(id<MTL4FXTemporalScaler>)_temporal encodeToCommandBuffer:buffer];
+    else [(id<MTLFXTemporalScaler>)_temporal encodeToCommandBuffer:buffer];
+    _temporal.colorTexture = nil; _temporal.depthTexture = nil;
+    _temporal.motionTexture = nil; _temporal.outputTexture = nil;
 }
 @end

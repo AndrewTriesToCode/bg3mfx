@@ -1,6 +1,7 @@
 #include "common/native/SupportedBuild.h"
 #import "common/Notice.h"
 #import "features/metalfx/MetalFX.h"
+#import "common/gpu/MetalFXPipeline.h"
 #import "features/custom-menu/CustomMenu.h"
 #import "features/metalfx/ultra-performance/UltraPerformance.h"
 #import "features/metalfx/cas-sharpening/CASSharpening.h"
@@ -68,7 +69,7 @@ bool bg3VSyncOn() {
 }
 void publishSettings(void *manager) { at<void (*)(void *, bool)>(Native().PublishSettings)(manager, false); }
 bool frameGenerationSupported() {
-    static bool supported = [MTLFXFrameInterpolatorDescriptor supportsMetal4FX:MTLCreateSystemDefaultDevice()];
+    static bool supported = !BG3MFXTemporalMetal3() && [MTLFXFrameInterpolatorDescriptor supportsMetal4FX:MTLCreateSystemDefaultDevice()];
     return supported;
 }
 // The Anti-Aliasing combo value labelled "TAA", or -1.
@@ -309,14 +310,16 @@ void upscaleChanged(void *storage, const void *item) {
     // The selection callback already published Balanced before we restored
     // the manager's quality. Publish the restored settings to the renderer too.
     if (quality >= 0 || sharpnessRestored) publishSettings(manager);
-    int previous = selectedScalingMode.exchange(value);
+    BG3MFXPublishScalingSelection(^{
+        int previous = selectedScalingMode.exchange(value);
+        if (metalFXValue(value)) [NSUserDefaults.standardUserDefaults setInteger:value forKey:scalingPreference];
+        else [NSUserDefaults.standardUserDefaults removeObjectForKey:scalingPreference];
+        // BG3 can quit immediately after a selection; flush the separate mode so
+        // the next process cannot revive a previously saved MetalFX selection.
+        [NSUserDefaults.standardUserDefaults synchronize];
+        return previous != value;
+    });
     updateDependentControls(manager, value);
-    if (metalFXValue(value)) [NSUserDefaults.standardUserDefaults setInteger:value forKey:scalingPreference];
-    else [NSUserDefaults.standardUserDefaults removeObjectForKey:scalingPreference];
-    // BG3 can quit immediately after a selection; flush the separate mode so
-    // the next process cannot revive a previously saved MetalFX selection.
-    [NSUserDefaults.standardUserDefaults synchronize];
-    BG3MFXMetalFXSelectionChanged(previous != value);
 }
 
 void addFrameGeneration(void *manager) {

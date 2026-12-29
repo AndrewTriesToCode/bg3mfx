@@ -263,6 +263,8 @@ static int launch(NSString *appOverride, BOOL dryRun) {
             @"BG3MFX_FEATURE_ANIMATION_OPTIMIZATIONS", @"BG3MFX_FEATURE_IMPROVED_DISPLAY",
             @"BG3MFX_FEATURE_MAX_FRAME_RATE", @"BG3MFX_FEATURE_SCRIPT_FIXES"])
         environment[key] = NSProcessInfo.processInfo.environment[key] ?: @"1";
+    if ([NSProcessInfo.processInfo.environment[@"BG3MFX_TEMPORAL_METAL3"] isEqualToString:@"1"])
+        environment[@"BG3MFX_TEMPORAL_METAL3"] = @"1";
     NSArray *arguments = @[@"-NoLauncher", @"1"];
     if (dryRun) {
         say([NSString stringWithFormat:@"Runtime: %@", runtime]);

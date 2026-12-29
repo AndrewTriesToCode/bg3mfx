@@ -21,11 +21,15 @@ typedef struct {
 @property(nonatomic, readonly) id<MTLTexture> rendered;
 @end
 
+// Launch-time compatibility mode. Keep one temporal backend for the whole
+// process so switching menu options never mixes incompatible history.
+BOOL BG3MFXTemporalMetal3(void);
+
 // Encoding backend only. BG3 buffer discovery, HUD composition, menu integration,
 // and presentation pacing are separate and are not implemented by this class.
 @interface BG3MFXPipeline : NSObject
 @property(nonatomic, readonly) BOOL usesMetal4;
-// Metal 4 queue errors arrive independently of the game's Metal 3 completion.
+// Scaler queue errors arrive independently of the game's completion.
 @property(nonatomic, copy, nullable) void (^gpuFailureHandler)(NSError *error);
 - (instancetype)init NS_UNAVAILABLE;
 - (nullable instancetype)initWithDevice:(id<MTLDevice>)device
