@@ -202,6 +202,10 @@ int main(int argc,char **argv) { @autoreleasepool {
         if(status)return status;
         if(interpolators()!=0){fprintf(stderr,"The startup reset frame created an interpolator\n");return 23;}
         for(int i=0;i<2;++i)if((status=frame(4,false)))return status;
+        // A gap longer than the 100 ms history limit must still produce
+        // a valid pair. frame() compares both images against the real scene.
+        [NSThread sleepForTimeInterval:.15];
+        if((status=frame(4,false)))return status;
         if(interpolators()!=1){fprintf(stderr,"Startup created %lu interpolators\n",(unsigned long)interpolators());return 23;}
         puts("Startup reset frame presented unpaired; the first real frame created the only interpolator.");
         return 0;

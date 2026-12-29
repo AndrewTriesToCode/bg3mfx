@@ -138,6 +138,10 @@ Generation) and 5 (Spatial + Frame Generation) become Temporal or Spatial with
 the checkbox set, and the older Temporal-only checkbox carries over. Clearing
 the checkbox releases the interpolator and presentation worker.
 
+If a frame arrives more than 100 ms after the preceding frame, interpolation
+history is reset. Feed the new scene to the interpolator but compose that pair
+from the current scene to avoid a black generated image after the gap.
+
 Frame Generation pairs frames using the depth, motion and camera constants
 captured at BG3's TAA pass, validated as for Temporal, so the scene must be
 followed from there to `CombineUI`. Temporal attaches them to its output.

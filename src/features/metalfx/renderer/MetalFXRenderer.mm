@@ -449,11 +449,16 @@ static void encodeGeneratedPair(id<MTLCommandBuffer> buffer, NSDictionary *reque
     double now=NSProcessInfo.processInfo.systemUptime;
     double interval=previousFrameTime>0 ? now-previousFrameTime : 1.0/60;
     previousFrameTime=now;
-    if(interval<=0 || interval>0.1) {parameters.reset=YES;interval=1.0/60;}
+    const bool discontinuity = interval<=0 || interval>0.1;
+    if(discontinuity) {parameters.reset=YES;interval=1.0/60;}
     encodingFrameGeneration=true;
     id<MTLTexture> interpolated=[frameInterpolator encodeScene:scene depth:depth motion:motion camera:inputs[@"camera"]
         parameters:parameters deltaTime:interval commandBuffer:buffer error:&error];
     if(!interpolated) {encodingFrameGeneration=false;declineFrameGeneration(error.localizedDescription ?: @"Could not encode the generated frame.");return;}
+    // After a long pause the first generated scene can be black. Feed the
+    // new frame to MetalFX to restart history, but use the current scene
+    // for this pair: there is no contiguous previous frame to interpolate.
+    if (discontinuity) interpolated = scene;
     // BG3's own CombineUI already composes the real frame into the stand-in;
     // compose only the generated scene with the same UI, pipeline and constants.
     id<MTLTexture> generated=[presenter generatedTargetLike:target];
