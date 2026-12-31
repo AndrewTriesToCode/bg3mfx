@@ -47,23 +47,7 @@ BG3MFX mods Baldur's Gate 3 on Mac to improve performance and reduce power usage
 | **Reduce Dialog Pop-in** | Keeps the sharpest textures of your party and nearby characters loaded, so clothes, armor and faces are less likely to sharpen in view when a dialogue starts. |
 | **Faster Texture Streaming** | Lets the game prepare twice as many texture pieces at once, to shorten the time that surfaces stay blurry before they sharpen. |
 | **Larger Texture Cache** | On Macs with more than 16 GB of memory available to graphics, keeps more textures loaded, so fewer have to load again when you return to an area. Uses more memory: up to 8 GB for this cache instead of 2 GB. |
-| **Improved Display** | Replaces the game's Windows-style HDR with macOS EDR, which uses your screen's real brightness headroom, and adds a Color Mode option with [four looks](#color-mode). |
-
-#### Color Mode
-
-Improved Display adds **Color Mode** to Options → Video:
-
-- **Improved SDR**: the game's SDR look, with accurate color and no banding.
-- **Vivid SDR**: Improved SDR with stronger color, as saturated as the game's
-  HDR (about 1.4×).
-- **Improved HDR**: SDR's mid tones and natural color, with P3 color and
-  highlights as bright as your screen allows.
-- **Vivid HDR**: Improved HDR with the game's stronger HDR color (about 1.4×).
-
-Your choice is saved. Until you pick, screens with brightness headroom use
-Improved HDR, including the Apple Studio Display and MacBook Air below full
-brightness, and others use Improved SDR. The launcher's HDR option no longer
-matters, and HDR calibration skips the peak-brightness step.
+| **Improved Display** | Replaces the game's Windows-style HDR with macOS EDR, which uses your screen's real brightness headroom. Pick the look with **Color Mode** in Options → Video:<br>• **Improved SDR**: the game's SDR look, with accurate color and no banding.<br>• **Vivid SDR**: Improved SDR with stronger color, as saturated as the game's HDR (about 1.4×).<br>• **Improved HDR**: SDR's mid tones and natural color, with P3 color and highlights as bright as your screen allows.<br>• **Vivid HDR**: Improved HDR with the game's stronger HDR color (about 1.4×).<br>Your choice is saved. Until you pick, screens with brightness headroom use Improved HDR, including the Apple Studio Display and MacBook Air below full brightness, and others use Improved SDR. The launcher's HDR option no longer matters, and HDR calibration skips the peak-brightness step. |
 
 ### CPU features
 
@@ -84,28 +68,7 @@ matters, and HDR calibration skips the peak-brightness step.
 | **Borderless Refresh Rate Fix** | Fixes a base game bug that limits a borderless window to the refresh rate chosen for fullscreen. Part of the Metal 4 Renderer. |
 | **Borderless Notch Fix** | Fixes a base game bug that starts borderless mode on a MacBook with a notch with the bottom of the picture off screen until the resolution is changed. |
 | **Character Creation Crash Fix** | Fixes a base game bug that can freeze or crash the game when entering character creation at certain screen resolutions. Part of the Metal 4 Renderer. |
-
-### Script Fixes
-
-**Script Fixes** corrects bugs in the game's own spell, AI and NPC
-behavior scripts. It changes gameplay:
-
-- NPCs can use weapon actions such as Topple and Lacerate, which a scripting bug blocked for every NPC. Expect tougher fights.
-- Reapplying Heat Metal to a held weapon makes its Constitution save, at any spell level, so a failed save disarms the target.
-- Omen statuses roll at their intended odds (1 in 6 to 1 in 2) instead of always 1 in 2.
-- Greater Invisibility skips its Stealth check only when an invisibility spell is cast.
-- Two Animate Dead zombie spells check that the zombie can stand where it's raised.
-- Gortash prefers buffing himself.
-- 90 NPC behavior scripts no longer stop partway or skip steps because of misspelled names and faulty checks. For example, Elfsong Tavern patrons can pick up new rumors as events happen.
-
-It also speeds up three often-used spell conditions without changing their
-results. Files that another mod replaces are left alone. Script Fixes hasn't
-been tested in a full playthrough yet, and the NPC behavior fixes haven't been
-checked in the game. To turn it off, start the game from Terminal with:
-
-```sh
-BG3MFX_FEATURE_SCRIPT_FIXES=0 bg3mfx
-```
+| **Script Fixes** | Fixes bugs in 95 of the game's own script files, 90 of them for NPC behavior, and speeds up three often-used spell checks. It changes gameplay: for example, enemies can now use weapon actions such as Topple, so expect tougher fights. Files that another mod replaces are left alone. See the [full list of fixes](src/features/script-fixes/README.md). |
 
 ## How it works
 

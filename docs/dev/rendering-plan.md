@@ -1341,7 +1341,7 @@ Local files, not in the repository:
   `improved-display` and `max-frame-rate` off and capturing two frames of the
   **Layer** boundary worked.
 - `build/analysis/metal4-renderer/passes/`: scripts and tables of the pass by pass
-  comparison. Its recordings are in `build/evidence/overlap/`.
+  comparison. Its recordings were removed on 2026-12-31 to save space.
 - `build/analysis/metal4-renderer/live/order-2026-12-26.txt`: the log of the skinning and
   shadow order run; `fault-2026-12-26-full.txt` is the run with the GPU fault.
 - In the same folder, all dated 2026-12-26: `long-run-…` is the 45 minute run, `overlap-…` the
@@ -1350,8 +1350,9 @@ Local files, not in the repository:
 - `build/analysis/baseline/`: stock captures and per-pass tables.
 - `build/analysis/depth-prepass/`: prepass draws by type.
 - `build/analysis/metal4-renderer/shadow-cull/` and `prepass-trim/`: the offline culling and
-  prepass tests, each with a `results.md`.
-- `build/evidence/pair/`: GPU captures and Metal System Traces of stock BG3 and our renderer in
+  prepass tests, each with a `results.md`. The raw buffers were removed on 2026-12-31.
+- `build/evidence/pair/`: logs, scripts and timelines (`fable/`) from GPU captures and Metal System
+  Traces, themselves removed on 2026-12-31 to save space. They showed stock BG3 and our renderer in
   the same Lower City view, 2026-12-27, half native without upscaling. Allowing captures made the
   CPU the limit, so frame rates and gaps between frames in these traces are not real play.
 - `build/evidence/2026-12-25-main-loop/live/`: results of `chain1.trace` and `mfx5.trace`, whose
