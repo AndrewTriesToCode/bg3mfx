@@ -15,7 +15,7 @@
 namespace {
 struct Entry {
     const BG3MFXFeature *feature = nullptr;
-    std::vector<size_t> requires;
+    std::vector<size_t> requires, wants;
     bool enabled = false, off = false, installed = false, active = false;
     NSString *skipped;  // why an enabled feature is not installed or not active
 };
@@ -33,8 +33,9 @@ bool visit(std::vector<Entry> &entries, size_t i, std::vector<int> &state, std::
     if (state[i] == 2) return true;
     if (state[i] == 1) return false;
     state[i] = 1;
-    for (size_t r : entries[i].requires)
-        if (!visit(entries, r, state, order)) return false;
+    for (auto *before : {&entries[i].requires, &entries[i].wants})
+        for (size_t r : *before)
+            if (!visit(entries, r, state, order)) return false;
     state[i] = 2;
     order.push_back(i);
     return true;
@@ -65,11 +66,13 @@ std::vector<Entry> run(std::vector<const BG3MFXFeature *> features, const BG3MFX
             if (index == entries.size()) entry.skipped = [NSString stringWithFormat:@"Requires %s, which this runtime does not have.", *r];
             else entry.requires.push_back(index);
         }
+        for (const char *const *w = entry.feature->wants; w && *w; ++w)
+            if (size_t index = find(*w); index != entries.size()) entry.wants.push_back(index);
         const char *value = getenv(flag(entry.feature->name).c_str());
         entry.off = value && strcmp(value, "0") == 0;
         entry.enabled = !entry.off && context.runtimeEnabled && value && strcmp(value, "1") == 0;
     }
-    // Enabling a feature enables what it requires, except a feature turned off
+    // Enabling a feature enables what it requires or wants, except a feature turned off
     // with =0 (the player launcher sets every flag to 1, so a player's 0 must
     // win); its dependents are then skipped.
     std::vector<size_t> pending;
@@ -81,6 +84,8 @@ std::vector<Entry> run(std::vector<const BG3MFXFeature *> features, const BG3MFX
                 entries[i].skipped = [NSString stringWithFormat:@"Requires %s, which is turned off.", entries[r].feature->name];
             else if (!entries[r].off && !entries[r].enabled) { entries[r].enabled = true; pending.push_back(r); }
         }
+        for (size_t w : entries[i].wants)
+            if (!entries[w].off && !entries[w].enabled) { entries[w].enabled = true; pending.push_back(w); }
     }
     std::vector<int> state(entries.size());
     std::vector<size_t> order;

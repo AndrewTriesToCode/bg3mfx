@@ -3,8 +3,8 @@
 Technical name: `metalfx`.
 
 Opt-in with `BG3MFX_FEATURE_METALFX=1` (the `bg3mfx` launcher sets it).
-Requires custom-menu and metal-hooks, which it turns on too, and the supported
-ARM64 executable.
+Requires custom-menu and a supported ARM64 executable. It also turns on the
+[Metal 4 renderer](../metal4-renderer/README.md), which does the GPU work.
 
 ## Behavior
 
@@ -28,58 +28,49 @@ The parts:
 - [CAS sharpening](cas-sharpening/README.md), BG3's sharpener with MetalFX
 - [Frame generation](frame-generation/README.md)
 
+After an error of the renderer nothing is upscaled or generated until the next
+launch: the game runs at full resolution. The saved choices stay.
+
 ## Implementation
 
 [`MetalFX.mm`](MetalFX.mm) registers the feature, the only one in this
 folder. Its install puts in each part, in order:
 
 1. Temporal's native jitter ([`TemporalJitter.mm`](temporal-upscaling/TemporalJitter.mm)).
-   If it cannot install it shows "MetalFX could not start" and the install
-   fails, so root skips metalfx.
+   If it cannot install, the player sees "MetalFX could not start" and MetalFX
+   stays off.
 2. Ultra Performance ([`UltraPerformance.mm`](ultra-performance/UltraPerformance.mm)),
    optional: if it cannot install, metalfx reports it through `BG3MFXFail` and
    carries on without Ultra Performance.
 3. CAS sharpening ([`CASSharpening.mm`](cas-sharpening/CASSharpening.mm)),
    optional like Ultra Performance: without it CAS stays off with MetalFX.
-4. The renderer ([`MetalFXRenderer.mm`](renderer/MetalFXRenderer.mm)), below.
-5. The options, registered with custom-menu.
+4. The options, registered with custom-menu and with the renderer.
 
-Its activation restores the saved choices before BG3 creates its first command
-buffer, and migrates earlier preference keys.
+metalfx *wants* the renderer rather than requiring it: a saved MetalFX type runs
+on BG3's FSR setup, so when the renderer can't start, this feature still has to
+tell BG3 that upscaling is off.
 
 [`MetalFXOptions.mm`](MetalFXOptions.mm) holds the options. BG3's settings
 code accepts only Off and FSR, so a MetalFX type runs BG3's FSR setup for its
 quality and render resolution. The MetalFX type itself is tracked separately.
-While Temporal or Frame Generation is on, the options also do two things:
+Saved choices are restored before BG3's first frame, and earlier preference keys
+migrated. While Temporal or Frame Generation is on, the options also do two things:
 
 - select TAA and dim Anti-Aliasing, restoring the player's choice afterwards;
 - dim Upscaling Sharpness, which only FSR uses.
 
-When the type or Frame Generation changes, they call
-`BG3MFXMetalFXSelectionChanged`. That retries a failed upscaler after a type
-change, and resets Frame Generation and Temporal history.
+The options give the renderer three functions (`BG3MFXRendererUseMetalFX` in
+[`Renderer.h`](../metal4-renderer/Renderer.h)): which scaler to run, whether to
+generate frames, and one that publishes saved settings before a frame.
 
-[`MetalFXRenderer.mm`](renderer/MetalFXRenderer.mm) is the renderer work
-([renderer](renderer/README.md)). metalfx's install registers it as metal-hooks'
-renderer extension
-([`MetalHooksInternal.h`](../metal-hooks/MetalHooksInternal.h)),
-and metalfx's activation hooks `CAMetalLayer` for Frame Generation's stand-in
-drawables. metal-hooks calls it at:
-
-- command buffer and encoder creation;
-- render and compute pipeline creation, and each pipeline bind;
-- draws of the pipelines it recognized (other draws take metal-hooks' fast
-  path);
-- compute dispatch, encoder end, present and commit.
-
-From those it tracks the scene through TAA and post-processing, replaces FSR
-and RCAS with the MetalFX scalers, skips FSR_Tonemap, composes and presents
-Frame Generation's pairs.
-Hook-overhead probe (synthetic, offscreen, 20,000 draws): with metalfx on,
-the move left the cost per draw the same or slightly lower than before it
-(about 144–150 vs 147–155 ns in scaling mode 3).
+The GPU work is in the renderer's
+[`metalfx/`](../metal4-renderer/metalfx/) folder. It follows the main view's
+image from BG3's TAA pass through post-processing, runs the scaler in place of
+FSR and RCAS, skips FSR_Tonemap, and generates and presents images. A frame that
+does not fit is an error of the renderer.
 
 ## Improvement
 
-See each part's README for what was measured and how. Neither the move into
-one feature nor the renderer's move out of metal-hooks has been re-checked live.
+See each part's README for what was measured and how. With the renderer's test
+build (December 26, 2026, M5 Pro, 1728×1080 to 3456×2160, still camera) the images
+matched those of BG3MFX's earlier Metal 3 version in about 40 comparisons.

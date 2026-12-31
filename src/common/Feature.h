@@ -7,7 +7,7 @@
 // Every part of bg3mfx is a feature. Each registers itself with
 // BG3MFX_FEATURE in its own source file, and the root feature
 // (src/features/root/) installs the enabled ones when the runtime loads. A
-// feature knows only the features it names in `requires`, through their
+// feature knows only the features it names in `requires` and `wants`, through their
 // headers; root knows none of them by name.
 //
 // A feature is enabled only when requested: by BG3MFX_FEATURE_<NAME>=1 (its
@@ -34,6 +34,9 @@ struct BG3MFXFeature {
     // Optional: called in the same order once every feature has installed, so
     // a provider can patch BG3 knowing everything registered with it.
     BOOL (*activate)(const BG3MFXFeatureContext &context, NSError **error);
+    // Optional, like `requires`, but this feature is installed even when one of
+    // them is off or failed. Its install finds out through their headers.
+    const char *const *wants = nullptr;
 };
 
 // Root reads the registrations from this section of the runtime image.

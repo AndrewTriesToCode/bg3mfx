@@ -2,36 +2,19 @@
 #import <Foundation/Foundation.h>
 
 // The metalfx feature: MetalFX Spatial and Temporal upscaling (with
-// Temporal's jitter and Ultra Performance), Frame Generation and the
-// FSR_Tonemap skip, with their Video options (MetalFXOptions.mm). Requires
-// custom-menu and metal-hooks; its renderer work (renderer/MetalFXRenderer.mm)
-// is metal-hooks' renderer extension.
+// Temporal's jitter and Ultra Performance), CAS sharpening and Frame
+// Generation, with their Video options. This part acts on BG3: the options, the
+// render size and the jitter. The metal4-renderer feature does the GPU work.
 
-// The Upscaling Type: 0 Off, 1 FSR, 2 Spatial, 3 Temporal.
+// What runs: 0 Off, 1 FSR, 2 Spatial, 3 Temporal. After an error of the
+// renderer a MetalFX type is Off.
 int BG3MFXSelectedScalingMode(void);
-// The "MetalFX Frame Generation" checkbox, on a device that supports it.
-BOOL BG3MFXFrameGenerationEnabled(void);
-// After a MetalFX upscaler failure: select AMD FSR 1.0, which BG3 already runs
-// underneath, so Video options show it. NO without the menu (test harnesses).
-BOOL BG3MFXFallBackToFSR(void);
-// Render thread, before each frame: BG3 starts with its own quality (at most
-// Ultra Quality) and with CAS off under the FSR type MetalFX runs on. Until
-// Video options are first built and restore the saved Ultra Performance quality
-// and CAS tick themselves, publish them to the renderer from the main thread as
-// the menu does, so BG3 also resizes its render targets.
-void BG3MFXPublishStartupSettings(void);
-// The parts the feature's install puts in. Temporal's native jitter
-// (temporal-upscaling/TemporalJitter.mm); NO with `error` when it cannot.
+// Temporal's native jitter (temporal-upscaling/TemporalJitter.mm); NO with
+// `error` when it can't be installed.
 BOOL BG3MFXInstallTemporalJitter(intptr_t slide, NSError **error);
-// renderer/MetalFXRenderer.mm: registers the renderer extension with
-// metal-hooks (from install) and hooks CAMetalLayer for Frame Generation's
-// stand-in drawables (from activation).
-BOOL BG3MFXInstallMetalFXRenderer(NSError **error);
-void BG3MFXActivateMetalFXRenderer(void);
-// MetalFXOptions.mm: registers the options with custom-menu (from the
-// feature's install) and restores the saved choices (from its activation).
+// MetalFXOptions.mm: registers the options with custom-menu and the choices with
+// the renderer, and restores the saved ones.
 void BG3MFXInstallMetalFXOptions(intptr_t slide);
-void BG3MFXRestoreMetalFXChoices(void);
-// The options changed the Upscaling Type or Frame Generation: retry a failed
-// upscaler after a type change, and reset Frame Generation and Temporal history.
-void BG3MFXMetalFXSelectionChanged(bool upscalingTypeChanged);
+// No MetalFX until the next launch: BG3's own upscaling goes to Off. The
+// player's choices stay as they are, in the menu and saved. From any thread.
+void BG3MFXStopMetalFX(void);

@@ -13,18 +13,13 @@ auxiliary views retain BG3's TAA. Upscaled scenes use quality-dependent
 (8–128) for its render scale;
 other views keep the native eight-phase table.
 BG3's `FSR_Tonemap` draw is skipped as for
-[Spatial](../spatial-upscaling/README.md). With the Metal 4 scaler, the
-MetalFX work is submitted to its own queue once BG3 commits the frame's command
-buffer (see [architecture](../../../../docs/dev/architecture.md)).
+[Spatial](../spatial-upscaling/README.md). The scaler runs on the renderer's one
+Metal 4 queue, in the frame's order.
 
-The feature implementation is in
-[`TemporalUpscaler.mm`](../../../../src/features/metalfx/temporal-upscaling/TemporalUpscaler.mm),
-[`TemporalJitter.mm`](../../../../src/features/metalfx/temporal-upscaling/TemporalJitter.mm), and
-[`TemporalJitter.S`](../../../../src/features/metalfx/temporal-upscaling/TemporalJitter.S). The
-shared renderer and MetalFX resource integration lives in
-[`MetalFXRenderer.mm`](../renderer/MetalFXRenderer.mm) and
-[`MetalFXPipeline.mm`](../../../../src/common/gpu/MetalFXPipeline.mm);
-menu persistence is in [`MetalFXOptions.mm`](../MetalFXOptions.mm).
+[`TemporalJitter.mm`](TemporalJitter.mm) and [`TemporalJitter.S`](TemporalJitter.S)
+are the jitter. The scaler's inputs and encoding are in the renderer's
+[`Passes.h` and `Encoding.h`](../../metal4-renderer/metalfx/), and the menu and
+saved choice in [`MetalFXOptions.mm`](../MetalFXOptions.mm).
 
 There is no isolated Temporal-versus-native performance result. At 3840×2160
 output on an M5 Pro MacBook, the scaler itself measured about 3.1 ms with GPU

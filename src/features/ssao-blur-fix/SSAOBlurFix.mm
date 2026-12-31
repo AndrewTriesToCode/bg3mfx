@@ -1,56 +1,80 @@
 #include "common/native/SupportedBuild.h"
-#include "common/Feature.h"
-#import "features/ssao-blur-fix/SSAOBlurFix.h"
 #include "common/native/CodePatch.h"
-#include <libkern/OSCacheControl.h>
+#include "common/Feature.h"
+#include "features/metal4-renderer/Renderer.h"
+#include <atomic>
 #include <cstring>
 
-// BG3's SSAO blurs its AO in two 5-tap passes, horizontal then vertical,
-// through one DynamicCB. On unified memory, each bind is recorded as a
-// reference to the DynamicCB, and replay binds whichever ring slot its
-// counter names then: the vertical direction, for both passes. The patched
-// bind records the slot it just wrote, as BG3 already does without unified
-// memory (op 0x07 with a buffer), so each pass replays with its own direction.
-// This build's SSAOBlur values (BG3MFXBuild::Build); Root selects the build
-// before any feature installs.
-static const BG3MFXBuild::Build::SSAOBlurSites &Native() { return BG3MFXBuild::Active().SSAOBlur; }
-
-namespace {
-constexpr size_t bindWords = sizeof Native().BindOriginal / 4;
-const size_t islandOffset = BG3MFXBuild::Islands::SSAOBlur.offset, islandBytes = BG3MFXBuild::Islands::SSAOBlur.bytes;
-static_assert(sizeof BG3MFXBuild::SSAOBlur::BindIsland <= BG3MFXBuild::Islands::SSAOBlur.bytes, "the SSAO blur island fits its reservation");
+// BG3 records the blur direction as "this ring buffer, whatever is newest at
+// replay" (command 8), so both passes blur vertically. The fix records the slot
+// just written (command 7). One instruction of BG3 is patched once, before the
+// game runs, to call BG3MFXSSAOBind, which picks one or the other by a flag.
+// After a failure of the renderer only the flag changes: BG3's code can't be
+// changed safely while its workers may be running it.
+extern "C" {
+__attribute__((visibility("hidden"), used)) std::atomic<bool> BG3MFXSSAOFixed{false};
+__attribute__((visibility("hidden"))) void BG3MFXSSAOBind();
 }
-
-BOOL BG3MFXInstallSSAOBlurFix(intptr_t slide, NSError **error) {
+static_assert(sizeof BG3MFXSSAOFixed == 1, "read as a byte below");
+// In place of BG3's `str x20, [x0, #8]`. x20: the ring buffer (slots at 0, counter at 0x28), x0: the new record, w21: the
+// command, 8, which BG3 stores after this. Only x9 is free; the caller has saved x30.
+asm(R"(
+.text
+.p2align 2
+.private_extern _BG3MFXSSAOBind
+_BG3MFXSSAOBind:
+    adrp x9, _BG3MFXSSAOFixed@PAGE
+    ldrb w9, [x9, _BG3MFXSSAOFixed@PAGEOFF]
+    cbz w9, 1f
+    mov w21, #7
+    ldr w9, [x20, #0x28]
+    and w9, w9, #3
+    ldr x9, [x20, w9, uxtw #3]
+    str x9, [x0, #8]
+    ret
+1:  str x20, [x0, #8]
+    ret
+)");
+namespace {
+namespace Site = BG3MFXBuild::SSAOBlur;
+constexpr size_t islandBytes = BG3MFXBuild::Islands::SSAOBlur.bytes;
+static_assert(islandBytes >= 16);
+// The jump to BG3MFXSSAOBind, near enough for BG3's code to reach, and the call to it.
+void encode(uint32_t island[4], uint32_t &call, uintptr_t callAt, uintptr_t islandAt) {
+    const auto target = reinterpret_cast<uintptr_t>(BG3MFXSSAOBind);
+    island[0] = 0x58000049;
+    island[1] = 0xd61f0120;
+    memcpy(island + 2, &target, 8); // ldr x9, #8; br x9; the address
+    call = 0x94000000 | (BG3MFXBranch(callAt, islandAt) & 0x03ffffff);
+}
+bool release() {
+    BG3MFXSSAOFixed.store(false);
+    return true;
+}
+BOOL install(const BG3MFXFeatureContext &context, NSError **error) {
     auto fail = [&](NSString *message) {
-        if (error) *error = [NSError errorWithDomain:@"BG3MFXSSAOBlurFix" code:1 userInfo:@{NSLocalizedDescriptionKey:message}];
+        if (error) *error = [NSError errorWithDomain:@"BG3MFXSSAOBlurFix" code:1 userInfo:@{NSLocalizedDescriptionKey : message}];
         return NO;
     };
-    // Root has already checked the executable UUID; also check the whole branch.
-    const uintptr_t bind = Native().Bind + slide;
-    if (memcmp(reinterpret_cast<const void *>(bind), Native().BindOriginal, sizeof Native().BindOriginal))
+    const auto &native = BG3MFXBuild::Active().SSAOBlur;
+    const uintptr_t bind = native.Bind + context.slide, call = bind + Site::BufferWord * 4;
+    const uintptr_t island = BG3MFXBuild::HeaderPadding + context.slide + BG3MFXBuild::Islands::SSAOBlur.offset;
+    if (memcmp(reinterpret_cast<const void *>(bind), native.BindOriginal, sizeof native.BindOriginal))
         return fail(@"Unsupported SSAO blur constant binding.");
-    const uintptr_t island = BG3MFXBuild::HeaderPadding + slide + islandOffset, call = bind + BG3MFXBuild::SSAOBlur::BufferWord * 4;
     for (size_t i = 0; i < islandBytes; ++i)
-        if (*reinterpret_cast<const uint8_t *>(island + i)) return fail(@"SSAO blur island space is in use.");
+        if (reinterpret_cast<const uint8_t *>(island)[i]) return fail(@"SSAO blur island space is in use.");
     if (!BG3MFXBranchReaches(call, island)) return fail(@"The SSAO blur island is out of range.");
-    auto result = BG3MFXPatchCode({{island, islandBytes}, {bind, sizeof Native().BindOriginal}}, [&] {
-        memcpy(reinterpret_cast<void *>(island), BG3MFXBuild::SSAOBlur::BindIsland, sizeof BG3MFXBuild::SSAOBlur::BindIsland);
-        sys_icache_invalidate(reinterpret_cast<void *>(island), islandBytes);
-        uint32_t words[bindWords];
-        memcpy(words, Native().BindOriginal, sizeof words);
-        words[BG3MFXBuild::SSAOBlur::OpWord] = BG3MFXBuild::SSAOBlur::OpPatched;
-        words[BG3MFXBuild::SSAOBlur::BufferWord] = 0x94000000 | (BG3MFXBranch(call, island) & 0x03ffffff);
-        memcpy(reinterpret_cast<void *>(bind), words, sizeof words);
-    });
-    if (result == BG3MFXCodePatchResult::NotWritable) return fail(@"Could not make the SSAO blur binding writable.");
-    // Written but not executable again still counts as installed, not skipped.
+    uint32_t words[4], branch;
+    encode(words, branch, call, island);
+    if (BG3MFXPatchCode({{island, islandBytes}, {call, 4}}, [&] {
+            memcpy(reinterpret_cast<void *>(island), words, sizeof words);
+            memcpy(reinterpret_cast<void *>(call), &branch, 4);
+        }) == BG3MFXCodePatchResult::NotWritable)
+        return fail(@"Could not make the SSAO blur binding writable.");
+    BG3MFXRendererOnRelease(release);
+    BG3MFXSSAOFixed.store(true);
     return YES;
 }
-
-namespace {
-BOOL installSSAOBlurFix(const BG3MFXFeatureContext &context, NSError **error) {
-    return BG3MFXInstallSSAOBlurFix(context.slide, error);
+const char *const ssaoBlurFixRequires[] = {"metal4-renderer", nullptr};
 }
-}
-BG3MFX_FEATURE(ssaoBlurFixFeature, {"ssao-blur-fix", nullptr, true, installSSAOBlurFix, nullptr});
+BG3MFX_FEATURE(ssaoBlurFix, {"ssao-blur-fix", ssaoBlurFixRequires, true, install, nullptr});

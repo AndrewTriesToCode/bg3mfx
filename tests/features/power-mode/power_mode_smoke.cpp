@@ -344,12 +344,12 @@ int main(int argc, char **argv) {
     {
         std::atomic<bool> done{false};
         auto wait = [&] { while (!done) usleep(1000); };
-        Thread game("GameThread", 40, wait), audio("", 47, wait);
-        usleep(20000);  // both named
+        Thread game("GameThread", 40, wait), audio("", 47, wait), textures("TextureStreamerThread", 31, wait), files("Async I/O Processor", 31, wait);
+        usleep(20000);  // all named
         // Compared with where each started: `nice` moves them all.
         std::vector<int> normal;
         for (auto &worker : workers->all) normal.push_back(worker->thread->priority());
-        const int gameNormal = game.priority(), audioNormal = audio.priority();
+        const int gameNormal = game.priority(), audioNormal = audio.priority(), texturesNormal = textures.priority(), filesNormal = files.priority();
         auto is = [](int priority, int normally, bool low) { return low ? priority <= 4 : priority == normally; };
         auto expect = [&](bool highLow, bool lowLow, bool gameLow) {
             for (size_t i = 0; i < 12; ++i) CHECK(is(workers->all[i]->thread->priority(), normal[i], i < 6 ? highLow : lowLow));
@@ -361,6 +361,7 @@ int main(int argc, char **argv) {
         Thread later("ServerWorker thread", 31, wait);
         for (int i = 0; i < 100 && later.priority() > 4; ++i) { usleep(50000); progress.fetch_add(1); }
         CHECK(later.priority() <= 4);
+        CHECK(textures.priority() == texturesNormal && files.priority() == filesNormal && texturesNormal > 4);  // also after a scan
         setThreadMode(Normal); expect(false, false, false);
         CHECK(later.priority() == normal[0]);
         CHECK(pthread_main_np() && qos_class_self() != QOS_CLASS_UNSPECIFIED);  // a thread with a class keeps it

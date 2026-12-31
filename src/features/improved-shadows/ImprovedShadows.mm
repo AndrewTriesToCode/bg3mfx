@@ -12,7 +12,7 @@ BOOL install(const BG3MFXFeatureContext &context, NSError **error) {
     return BG3MFXInstallDuplicateShadowFix(error) && BG3MFXInstallShadowMask(context, error) &&
         BG3MFXInstallPointLightShadowFix(error);
 }
-const char *const requires[] = {"custom-render-stages", "custom-pipeline-bundles", "metal-hooks", nullptr};
+const char *const requires[] = {"custom-render-stages", "metal4-renderer", nullptr};
 }
 // Native: the shadow mask calls BG3's functions at the supported build's addresses.
 BG3MFX_FEATURE(improvedShadows, {"improved-shadows", requires, true, install, nullptr});

@@ -35,6 +35,7 @@ BG3MFX mods Baldur's Gate 3 on Mac to improve performance and reduce power usage
 
 | Feature | Description |
 | --- | --- |
+| **Metal 4 Renderer** | Draws the game with Metal 4 instead of Metal 3, spreading work that the game does on one processor core over several. The picture stays the game's own. MetalFX, Improved Shadows, Improved Display, Ambient Occlusion Blur Fix and Snap to Native FPS need it. |
 | **MetalFX Frame Generation** | Creates extra frames for smoother motion. Requires VSync set to Double or Triple Buffering. |
 | **MetalFX Spatial Upscaling** | Upscales a smaller rendered image to the final game resolution. |
 | **MetalFX Temporal Upscaling** | Builds an upscaled image from current and earlier frames; better quality than spatial. |
@@ -43,30 +44,16 @@ BG3MFX mods Baldur's Gate 3 on Mac to improve performance and reduce power usage
 | **Improved Shadows** | Draws the sun's shadows once per frame instead of twice, replaces the sun shadow filter to fix dotted lines, diamond patches and dark slopes, and removes the black wedges that torches and other point lights throw around themselves. |
 | **Ambient Occlusion Blur Fix** | Fixes the game's ambient occlusion blur, which on Macs smooths only vertically, so it smooths horizontally too. |
 | **Improved Draw Distance** | Keeps small props such as lamps, sconces and clutter, and their shadows, drawn about twice as far away (up to about 85–95 m instead of 45–60 m), so they pop in less. Larger objects and level of detail are unchanged. |
-| **Improved Display** | Replaces the game's Windows-style HDR with macOS EDR, which uses your screen's real brightness headroom, and adds a Color Mode option with [four looks](#color-mode). |
-
-#### Color Mode
-
-Improved Display adds **Color Mode** to Options → Video:
-
-- **Improved SDR**: the game's SDR look, with accurate color and no banding.
-- **Vivid SDR**: Improved SDR with stronger color, as saturated as the game's
-  HDR (about 1.4×).
-- **Improved HDR**: SDR's mid tones and natural color, with P3 color and
-  highlights as bright as your screen allows.
-- **Vivid HDR**: Improved HDR with the game's stronger HDR color (about 1.4×).
-
-Your choice is saved. Until you pick, screens with brightness headroom use
-Improved HDR, including the Apple Studio Display and MacBook Air below full
-brightness, and others use Improved SDR. The launcher's HDR option no longer
-matters, and HDR calibration skips the peak-brightness step.
+| **Reduce Dialog Pop-in** | Keeps the sharpest textures of your party and nearby characters loaded, so clothes, armor and faces are less likely to sharpen in view when a dialogue starts. |
+| **Faster Texture Streaming** | Lets the game prepare twice as many texture pieces at once, to shorten the time that surfaces stay blurry before they sharpen. |
+| **Larger Texture Cache** | On Macs with more than 16 GB of memory available to graphics, keeps more textures loaded, so fewer have to load again when you return to an area. Uses more memory: up to 8 GB for this cache instead of 2 GB. |
+| **Improved Display** | Replaces the game's Windows-style HDR with macOS EDR, which uses your screen's real brightness headroom. Pick the look with **Color Mode** in Options → Video:<br>• **Improved SDR**: the game's SDR look, with accurate color and no banding.<br>• **Vivid SDR**: Improved SDR with stronger color, as saturated as the game's HDR (about 1.4×).<br>• **Improved HDR**: SDR's mid tones and natural color, with P3 color and highlights as bright as your screen allows.<br>• **Vivid HDR**: Improved HDR with the game's stronger HDR color (about 1.4×).<br>Your choice is saved. Until you pick, screens with brightness headroom use Improved HDR, including the Apple Studio Display and MacBook Air below full brightness, and others use Improved SDR. The launcher's HDR option no longer matters, and HDR calibration skips the peak-brightness step. |
 
 ### CPU features
 
 | Feature | Description |
 | --- | --- |
 | **Power Mode** | Lets idle game threads sleep instead of repeatedly checking for work, and adds a Power Mode choice to Options → Gameplay. **Normal** gives the highest frame rate. **Low Power** uses less power, but the frame rate can drop when your Mac is busy. **Eco** uses the least power, at a much lower frame rate and with longer loading. |
-| **Render Thread Optimizations** | Skips repeated texture and pipeline commands to reduce graphics-driver work. |
 | **Scripting Engine Improvements** | Lets script memory cleanup rest when there is little to clean, and removes two system calls from each protected script call. |
 | **Reduced Locking** | Gives each worker its own share of the frame's draw-constant memory instead of taking a shared lock for every draw. |
 | **Animation Optimizations** | Replaces the game's slowest animation math with optimized versions that give identical results. |
@@ -78,39 +65,19 @@ matters, and HDR calibration skips the peak-brightness step.
 | **Metal HUD** | Shows Apple's on-screen performance overlay. |
 | **Snap to Native FPS** | Keeps Max Frame Rate on rates your display shows evenly, such as 120, 80, 60, 48, 40 and 30 on ProMotion, and paces frames to it. |
 | **Video Options Menu Fix** | Fixes a base game bug that can make the video menu unresponsive in fullscreen. |
-| **Borderless Refresh Rate Fix** | Fixes a base game bug that limits a borderless window to the refresh rate chosen for fullscreen. |
+| **Borderless Refresh Rate Fix** | Fixes a base game bug that limits a borderless window to the refresh rate chosen for fullscreen. Part of the Metal 4 Renderer. |
 | **Borderless Notch Fix** | Fixes a base game bug that starts borderless mode on a MacBook with a notch with the bottom of the picture off screen until the resolution is changed. |
-| **Character Creation Crash Fix** | Fixes a base game bug that can freeze or crash the game when entering character creation at certain screen resolutions. |
-
-### Script Fixes
-
-**Script Fixes** corrects bugs in the game's own spell, AI and NPC
-behavior scripts. It changes gameplay:
-
-- NPCs can use weapon actions such as Topple and Lacerate, which a scripting bug blocked for every NPC. Expect tougher fights.
-- Reapplying Heat Metal to a held weapon makes its Constitution save, at any spell level, so a failed save disarms the target.
-- Omen statuses roll at their intended odds (1 in 6 to 1 in 2) instead of always 1 in 2.
-- Greater Invisibility skips its Stealth check only when an invisibility spell is cast.
-- Two Animate Dead zombie spells check that the zombie can stand where it's raised.
-- Gortash prefers buffing himself.
-- 90 NPC behavior scripts no longer stop partway or skip steps because of misspelled names and faulty checks. For example, Elfsong Tavern patrons can pick up new rumors as events happen.
-
-It also speeds up three often-used spell conditions without changing their
-results. Files that another mod replaces are left alone. Script Fixes hasn't
-been tested in a full playthrough yet, and the NPC behavior fixes haven't been
-checked in the game. To turn it off, start the game from Terminal with:
-
-```sh
-BG3MFX_FEATURE_SCRIPT_FIXES=0 bg3mfx
-```
+| **Character Creation Crash Fix** | Fixes a base game bug that can freeze or crash the game when entering character creation at certain screen resolutions. Part of the Metal 4 Renderer. |
+| **Script Fixes** | Fixes bugs in 95 of the game's own script files, 90 of them for NPC behavior, and speeds up three often-used spell checks. It changes gameplay: for example, enemies can now use weapon actions such as Topple, so expect tougher fights. Files that another mod replaces are left alone. See the [full list of fixes](src/features/script-fixes/README.md). |
 
 ## How it works
 
 The `bg3mfx` launcher verifies your Steam build and loads BG3MFX's runtime into
 the game when it starts, without changing the game files on disk. The runtime
-uses hooks—small interceptors that let BG3MFX inspect or adjust selected game
-operations as they run—to add MetalFX upscaling and frame generation, reduce
-repeated graphics work, and apply CPU and power-use optimizations. See the
+draws the game's frames with Metal 4, where it adds MetalFX upscaling, frame
+generation and the display and shadow improvements. It also uses hooks (small
+interceptors that adjust selected game operations as they run) to reduce processor
+and power use, and to keep more and sharper textures loaded. See the
 [developer documentation](docs/dev/development.md) for implementation details.
 
 ## Requirements
@@ -180,19 +147,14 @@ release for the new game version yet, play from Steam as usual in the meantime.
 If you opened the app, it lets you choose the game's location. In Terminal, use
 `bg3mfx --game "/path/to/Baldur's Gate 3.app"`.
 
-**"MetalFX Spatial is off" or "MetalFX Temporal is off."** MetalFX ran into a
-problem, so the game switched to AMD FSR 1.0 and keeps running. To try again,
-choose another Upscaling Type and then the MetalFX one in Options > Video. If
-it keeps happening, please
+**"The game is using Metal 3" or "The game switched to Metal 3."** The Metal 4
+Renderer ran into a problem, so the game went on with its own renderer. You can
+keep playing. Until you restart the game, the features that need Metal 4 are off:
+MetalFX, Improved Shadows, Improved Display, Ambient Occlusion Blur Fix and Snap to
+Native FPS. Without upscaling the game runs at full resolution, so it can be
+slower. Your settings are kept. If it keeps happening, please
 [open an issue](https://github.com/AndrewTriesToCode/bg3mfx/issues) with the
 message text, your Mac model, and what you were doing.
-
-**"MetalFX Frame Generation is off."** Frame Generation couldn't handle the
-game's frames, so it turned itself off. The game keeps running with your
-Upscaling Type. Untick and tick MetalFX Frame Generation to try again. If it
-keeps happening, please
-[open an issue](https://github.com/AndrewTriesToCode/bg3mfx/issues) with the
-message text.
 
 **Check your setup without starting the game:** `bg3mfx --dry-run`.
 
@@ -207,15 +169,17 @@ the environment used to launch `bg3mfx`:
 
 | Feature | Environment variable |
 | --- | --- |
+| **Metal 4 Renderer** | `BG3MFX_FEATURE_METAL4_RENDERER=0` also turns off MetalFX, Improved Shadows, Improved Display, Ambient Occlusion Blur Fix, Snap to Native FPS, Borderless Refresh Rate Fix and Character Creation Crash Fix. |
 | **MetalFX upscaling and Frame Generation** | `BG3MFX_FEATURE_METALFX=0` removes the MetalFX options from Options → Video, including Ultra Performance. |
 | **Improved Shadows** | `BG3MFX_FEATURE_IMPROVED_SHADOWS=0` |
-| **Render Thread Optimizations** | `BG3MFX_FEATURE_RENDER_THREAD_OPTIMIZATIONS=0` |
 | **Power Mode** | `BG3MFX_FEATURE_POWER_MODE=0` |
 | **Scripting Engine Improvements** | `BG3MFX_FEATURE_SCRIPTING_ENGINE_IMPROVEMENTS=0` |
 | **Reduced Locking** | `BG3MFX_FEATURE_REDUCE_LOCKING=0` |
-| **Character Creation Crash Fix** | `BG3MFX_FEATURE_NEW_CHARACTER_CRASH_FIX=0` |
 | **Ambient Occlusion Blur Fix** | `BG3MFX_FEATURE_SSAO_BLUR_FIX=0` |
 | **Improved Draw Distance** | `BG3MFX_FEATURE_IMPROVED_DRAW_DISTANCE=0` |
+| **Reduce Dialog Pop-in** | `BG3MFX_FEATURE_REDUCE_DIALOG_POP_IN=0` |
+| **Faster Texture Streaming** | `BG3MFX_FEATURE_FASTER_TEXTURE_STREAMING=0` |
+| **Larger Texture Cache** | `BG3MFX_FEATURE_LARGER_TEXTURE_CACHE=0` |
 | **Improved Display** | `BG3MFX_FEATURE_IMPROVED_DISPLAY=0` |
 | **Animation Optimizations** | `BG3MFX_FEATURE_ANIMATION_OPTIMIZATIONS=0` |
 | **Metal HUD** | `BG3MFX_FEATURE_METAL_HUD=0` removes the Show Metal HUD option. |

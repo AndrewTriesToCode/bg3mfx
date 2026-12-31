@@ -3,12 +3,18 @@
 Technical name: `improved-shadows`.
 
 Opt-in with `BG3MFX_FEATURE_IMPROVED_SHADOWS=1` (the `bg3mfx` launcher sets
-it). It requires custom-render-stages, custom-pipeline-bundles and metal-hooks
-([`CustomRenderStages.h`](../custom-render-stages/CustomRenderStages.h),
-[`CustomPipelineBundles.h`](../custom-pipeline-bundles/CustomPipelineBundles.h),
-[`MetalHooks.h`](../metal-hooks/MetalHooks.h)) and calls BG3 functions at the
-supported build's addresses, so it runs only on that build. Without the
-feature, BG3's shadows are unchanged, for comparison.
+it). It requires [custom-render-stages](../custom-render-stages/README.md) and the
+[Metal 4 renderer](../metal4-renderer/README.md) with its
+[pipeline bundles](../metal4-renderer/pipeline-bundles/README.md), and calls BG3
+functions at the supported build's addresses, so it runs only on that build. Without
+the feature, BG3's shadows are unchanged, for comparison.
+
+The live results below are from before the move to the Metal 4 renderer. Since then the
+feature has run in the game (December 30 and 31, 2026) with no error logged, but its
+picture was not compared again.
+
+After an error of the renderer the sun shadow mask and point-light shadows are BG3's
+again until the next launch. The sun shadows still render once: the image is the same.
 
 It has three parts, installed together by
 [`ImprovedShadows.mm`](ImprovedShadows.mm):
@@ -143,7 +149,7 @@ from the sun then partly shadow themselves.
     quality rows × 1-4 cascades). At the first Load, bg3mfx compiles the
     shader source on BG3's device, specializes it for each row and cascade
     count, and makes 12 clones of BG3's programs with it
-    ([custom-pipeline-bundles](../custom-pipeline-bundles/README.md)). If that
+    ([pipeline bundles](../metal4-renderer/pipeline-bundles/README.md)). If that
     fails, it reports why through `BG3MFXFail` and keeps BG3's shaders.
   - **Load, Unload and StartRecording overrides**
     ([custom-render-stages](../custom-render-stages/README.md)). Load puts the
@@ -180,9 +186,8 @@ from the sun then partly shadow themselves.
     `SetAndBindViewportInternal` call (`0x105d491fc`) with an island and an
     assembly trampoline that bound at slot 40 after the subpass. It was
     replaced before running live.
-- The previous implementation swapped pipelines at the Metal level through
-  metal-hooks. It is in git history (before this change); metal-hooks keeps
-  its draw-replacement API.
+- After an error of the renderer every stage gets BG3's programs back, and no new
+  stage gets the clones.
 
 ### Live check of the native path
 
@@ -221,7 +226,7 @@ Visual, not a speed change; the cost estimate is the last item below.
   last Unload a new set of programs is taken. The subpass behaviour it relies on is read from the code, not
   tested.
 - Live, M5 Pro, BG3 4.1.1.7631656, MetalFX Temporal at a low render size,
-  High and Medium (PCSS), with the same shader through metal-hooks (the
+  High and Medium (PCSS), with the same shader swapped at the Metal level (the
   previous implementation), on the development path to this design:
   - a reproduction of BG3's PCSS pass (since removed) matched BG3 exactly on
     99.98-99.99% of pixels and within 1/255 on 100.000%, so the shader's
@@ -277,39 +282,38 @@ and with it put away.
 
 ### Implementation
 
-[`PointLightShadowFix.mm`](PointLightShadowFix.mm) takes
-[metal-hooks](../metal-hooks/README.md)' draw
-replacement, has it record fragment buffer 11 (BG3's `_PerCamera`), and
-watches render passes for the depth target's size:
+[`PointLightShadowFix.mm`](PointLightShadowFix.mm) registers with the renderer's
+[shader replacement](../metal4-renderer/README.md#for-other-features), for the draws
+of the `local light shadows` lists. BG3's own pipelines and commands are unchanged.
 
-- **Claim.** Depth-only pipelines into a Depth32Float target (BG3's shadow
-  casters, with or without an alpha-test fragment function) are claimed as
-  they are. For BG3's atlas `LinearizeDepth` (R16Unorm target), the feature
-  builds a compositing clone with BG3's descriptor and its own fragment
+- **Version.** For BG3's atlas `LinearizeDepth` (R16Unorm target), the feature
+  makes a compositing version with BG3's descriptor and its own fragment
   function. The main-depth `LinearizeDepth` writes R32Float and is left alone.
+  No face is moved until that version exists.
 - **Faces.** For a caster draw whose `_PerCamera` has
   `g_TetrahedronFaceIndex` 0–3 and whose viewport is one of BG3's half-tile
   face viewports, it notes the light's tile. Each face is drawn into a region
-  of its own, then BG3's viewport is set again: the viewport moved by
+  of its own, for that draw alone: the viewport moved by
   (face & 1, face >> 1) regions, so the four faces cannot overwrite each
   other. A region is the tile's size when two tiles fit in the 2048² target
   (face 0 then stays where it is). A close light gets a 2048² tile that fills
   the target; its faces are then drawn at half resolution into 1024² regions.
   Nothing is moved when the faces would drop below a quarter of their
   resolution, or when BG3 has set a scissor.
-- **Copy.** The next atlas `LinearizeDepth` draw on that thread uses the clone
+- **Copy.** The next atlas `LinearizeDepth` draw of that list, if it reads the same
+  depth target, uses the version
   ([`PointLightShadowFix.h`](PointLightShadowFix.h)): BG3's bindings and math
   (decoded from its AIR), reading each tile texel from the face whose
   triangle holds it, scaled to the region. The tile's diagonals divide the triangles: checked
   against `ClusteredLighting`'s face choice and BG3's projections for every
   4th texel of the torch's tile, they agree wherever a texel is looked up at
   all. Other atlas copies (spot lights, orthographic views) run BG3's.
-- If the clone can't be built, it reports it through `BG3MFXFail` and BG3
-  keeps its own pipelines; the rest of the feature is unaffected.
+- If the version can't be built, it reports it through `BG3MFXFail` and these
+  shadows stay BG3's; the rest of the feature is unaffected.
 
 #### Limits
 
-- Each moved face draw costs two extra viewport binds; the copy reads one
+- Each moved face draw costs an extra viewport change; the copy reads one
   texel per output texel, as BG3's does.
 - A close light's 2048² tile is drawn at 1024² per face, so its shadows have
   the detail of a light at normal distance rather than BG3's.
@@ -325,16 +329,16 @@ Visual, not a speed change.
 
 #### Results
 
-- Synthetic, offscreen (`make test`, `point-light-shadow-fix-smoke`, in `tests/features/improved-shadows/`):
-  shadow casters with and without a fragment function are claimed, as is the
-  atlas `LinearizeDepth`; main-view depth pipelines and the R32Float
-  `LinearizeDepth` are not. BG3's four face viewports give the light's tile,
-  and face −1 views are left alone. With BG3's face projections, every face
-  covering its whole viewport, and the lighting's lookups for 64×128
-  directions: BG3's layout leaves 50% of lookups reading another face's
-  depth, the fix 0%, and also 0% with half-resolution faces when the tile
-  fills the target.
-- Live, displayed (Gale's torch in the courtyard): the floor wedges are gone
+- Synthetic, offscreen (`make test`, the renderer's `shaders` test): a point
+  light's faces and copy, encoded by the renderer, give the same atlas as the
+  earlier Metal 3 version, also at half size, behind other lights and with 70
+  lights in a list. Spot lights, faces under a scissor and other lists stay as BG3
+  draws them.
+- Earlier, synthetic: with BG3's face projections, every face covering its whole
+  viewport, and the lighting's lookups for 64×128 directions, BG3's layout leaves
+  50% of lookups reading another face's depth, the fix 0%, and also 0% with
+  half-resolution faces when the tile fills the target.
+- Live, displayed, with the Metal 3 version (Gale's torch in the courtyard): the floor wedges are gone
   at normal camera distance and up close, where BG3 gives the torch a 2048²
   tile and the faces are drawn at half resolution.
 - Not this fix: a light-shaft shadow on a column that is soft from afar and

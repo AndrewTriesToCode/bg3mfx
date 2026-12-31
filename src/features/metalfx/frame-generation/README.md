@@ -14,12 +14,12 @@ version allowed it) is inactive until Options opens, then cleared. BG3's VSync b
 frame on screen: Double lets one rendered frame wait to be shown, for lower
 latency, and Triple two.
 
-Interpolation and presentation live in
-[`FrameInterpolation.mm`](../../../../src/features/metalfx/frame-generation/FrameInterpolation.mm), with
-scene tracking and menu integration in
-[`MetalFXRenderer.mm`](../renderer/MetalFXRenderer.mm) and
-[`MetalFXOptions.mm`](../MetalFXOptions.mm). Shared MetalFX
-resources are in [`GPUResources.mm`](../../../../src/common/gpu/GPUResources.mm).
+The renderer generates the images
+([`Encoding.h`](../../metal4-renderer/metalfx/Encoding.h)) and shows them
+([`Presenter.h`](../../metal4-renderer/metalfx/Presenter.h)). While Frame
+Generation is on, BG3 draws into stand-in drawables, and a thread copies each
+generated and real image to the screen, half a frame apart. The checkbox is in
+[`MetalFXOptions.mm`](../MetalFXOptions.mm).
 
 At 3840×2160 on the 120 Hz MacBook display, HUD logs recorded
 Temporal alone at about 58–59 fps with VSync off, and Temporal + Frame
@@ -28,6 +28,6 @@ Triple. (Frame Generation now always runs with VSync on.) Since VSync differs, t
 displayed throughput for that run, not a higher game render rate or a measured
 latency improvement. Later pacing is user-reported as
 working well on the 120 Hz MacBook display, but displayed pacing has not been
-measured across refresh rates or on the 60 Hz Studio Display. Offscreen hook
+measured across refresh rates or on the 60 Hz Studio Display. Synthetic test
 coverage does not replace display validation. See
 [architecture](../../../../docs/dev/architecture.md).

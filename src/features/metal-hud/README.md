@@ -15,5 +15,9 @@ The player-facing menu checkbox is named “Show Metal HUD.” [`MetalHUD.mm`](M
 adds it through [custom-menu](../custom-menu/README.md), saves the choice and
 sets the overlay mode on BG3's `CAMetalLayer`s.
 
+It does not need the Metal 4 renderer. After an error of the renderer the overlay may
+not show until the next launch: in offline tests it stopped drawing on Metal 3 images
+once the process had presented with Metal 4.
+
 The checkbox ordering and HUD on/off were visually checked in BG3 4.1.1.7631656.
 See [architecture](../../../docs/dev/architecture.md).

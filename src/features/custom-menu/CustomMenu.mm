@@ -1,7 +1,6 @@
 #include "common/native/SupportedBuild.h"
 #import "features/custom-menu/CustomMenu.h"
 #import "features/custom-menu/RenderViewFocus.h"
-#import "features/custom-menu/RefreshRepair.h"
 #import "features/custom-menu/FullscreenFit.h"
 #include "common/Feature.h"
 #import "common/Notice.h"
@@ -88,12 +87,8 @@ BOOL installCustomMenu(const BG3MFXFeatureContext &context, NSError **) {
     slide = context.slide;
     BG3MFXInstallRenderViewFocus();
     BG3MFXInstallFullscreenFit();
-    if (!BG3MFXInstallRefreshRepair(context.slide))
-        BG3MFXFail(@"The borderless refresh repair could not be installed.", nil, nil);
     return YES;
 }
-// metal-hooks for the refresh repair's present-duration filter.
-const char *const customMenuRequires[] = {"metal-hooks", nullptr};
 bool setSlots(void **table, std::initializer_list<std::pair<size_t, void *>> slots) {
     const uintptr_t page = reinterpret_cast<uintptr_t>(table) & ~(static_cast<uintptr_t>(vm_page_size) - 1);
     if (vm_protect(mach_task_self(), page, vm_page_size, FALSE, VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY) != KERN_SUCCESS) return false;
@@ -122,7 +117,7 @@ BOOL activateCustomMenu(const BG3MFXFeatureContext &, NSError **error) {
     return YES;
 }
 }
-BG3MFX_FEATURE(customMenu, {"custom-menu", customMenuRequires, true, installCustomMenu, activateCustomMenu});
+BG3MFX_FEATURE(customMenu, {"custom-menu", nullptr, true, installCustomMenu, activateCustomMenu});
 
 // AddTranslatedString returns its nontrivial TextHandle through explicit argument 0,
 // consumes argument 2, and takes StringView in registers 3/4.

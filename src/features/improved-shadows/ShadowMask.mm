@@ -2,13 +2,15 @@
 #import "common/Notice.h"
 #import "features/improved-shadows/ShadowMask.h"
 #import "features/custom-render-stages/CustomRenderStages.h"
-#import "features/custom-pipeline-bundles/CustomPipelineBundles.h"
+#import "features/metal4-renderer/pipeline-bundles/CustomPipelineBundles.h"
 #include "features/improved-shadows/ImprovedShadowsShader.h"
 #include <array>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <vector>
+#import "features/metal4-renderer/Renderer.h"
 
 // How it works (native-shadows-plan.md):
 //
@@ -67,12 +69,12 @@ SetTextureSafe setTextureSafe;
 // to StartRecording. `lock` guards the rest, which only Load and Unload use.
 std::mutex lock;
 bool clonesTried;
-std::atomic<bool> ready{false};
+std::atomic<bool> ready{false}, released{false};
 std::array<uint64_t, Programs> clones;
 // BG3's programs, the same in every stage, and how many stages hold the
 // clones in their place.
 std::array<uint64_t, Programs> originals;
-int cloned;
+std::vector<void *> cloned; // the stages
 
 template<class T> T read(const void *p, size_t offset) {
     T value; memcpy(&value, static_cast<const char *>(p) + offset, sizeof value); return value;
@@ -127,17 +129,17 @@ bool makeClones() {
 
 bool loadHook(void *stage) {
     const bool loaded = originalLoad(stage);
-    if (!loaded) return loaded;
+    if (!loaded || BG3MFXRendererStopped()) return loaded;
     std::lock_guard<std::mutex> hold(lock);
     if (!makeClones()) return loaded;
     const auto own = programs(stage);
-    if (cloned && own != originals) {
+    if (!cloned.empty() && own != originals) {
         // Not seen: BG3's cache gave this stage other programs than the
         // stages holding the clones, so Unload couldn't put them back.
         return loaded;
     }
     originals = own;
-    ++cloned;
+    cloned.push_back(stage);
     setPrograms(stage, clones);
     return loaded;
 }
@@ -145,10 +147,12 @@ bool loadHook(void *stage) {
 void unloadHook(void *stage) {
     {
         std::lock_guard<std::mutex> hold(lock);
-        if (cloned && programs(stage) == clones) {
-            setPrograms(stage, originals);
-            --cloned;
-        }
+        for (size_t i = 0; i < cloned.size(); ++i)
+            if (cloned[i] == stage) {
+                setPrograms(stage, originals);
+                cloned.erase(cloned.begin() + ptrdiff_t(i));
+                break;
+            }
     }
     originalUnload(stage);
 }
@@ -157,11 +161,20 @@ void unloadHook(void *stage) {
 // the head of the stage's list. SetTextureSafe records it, or binds it at
 // once on an immediate list, and binds BG3's transparent default texture when
 // GetTextureSRV finds none. A stage that kept BG3's programs ignores slot 6.
+// After a failure of the renderer: BG3's programs are back in every stage. A
+// mask that is already recorded still has a clone, which stays valid.
+bool release() {
+    std::lock_guard<std::mutex> hold(lock);
+    for (void *stage : cloned) setPrograms(stage, originals);
+    cloned.clear();
+    released.store(true, std::memory_order_release);
+    return true;
+}
 void startRecordingHook(void *stage) {
     // Disabled stages call Cancel instead of recording a kernel. SetTextureSafe
     // alone does not begin the list, so Cancel would leave our bind queued;
     // a later enabled frame could replay it after its texture was retired.
-    if (ready.load(std::memory_order_acquire) && read<uint8_t>(stage, Layout::RecordingEnabled)) {
+    if (ready.load(std::memory_order_acquire) && !released.load(std::memory_order_acquire) && read<uint8_t>(stage, Layout::RecordingEnabled)) {
         void *list = static_cast<char *>(stage) + Layout::List;
         void *sceneGraph = read<void *>(read<void *>(stage, Layout::SceneGraphOwner), 0);
         TextureBindingInfo normal{};
@@ -179,6 +192,7 @@ BOOL BG3MFXInstallShadowMask(const BG3MFXFeatureContext &context, NSError **erro
     // The overrides apply when custom-render-stages activates; until Load makes
     // the clones, StartRecording only forwards.
     static const char *const feature = "improved-shadows";
+    BG3MFXRendererOnRelease(release);
     return BG3MFXOverrideStageMethod(BG3MFXBuild::Shadows::StageType, BG3MFXStageMethod::Load, feature,
                (void *)loadHook, reinterpret_cast<void **>(&originalLoad), error) &&
         BG3MFXOverrideStageMethod(BG3MFXBuild::Shadows::StageType, BG3MFXStageMethod::Unload, feature,
