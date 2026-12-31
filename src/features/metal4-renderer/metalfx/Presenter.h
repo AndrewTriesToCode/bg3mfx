@@ -1,18 +1,17 @@
 // Presenter.h : Frame Generation's two images reach the screen through Metal 4 (BG3 4.1.1.7854485).
 // While Frame Generation is on BG3 gets stand-in drawables, and each frame is shown as a generated and a real image, copied to
-// real drawables by a thread of ours: MTL4 command buffers on a second MTL4 queue. The frame's own queue signals when the copies
-// may run. How BG3 gets here: presentStart() puts itself in front of two methods of CAMetalLayer. nextDrawable hands out a
-// stand-in while the menu's checkbox is on, and the layer then holds three drawables (two images a frame need them);
-// setMaximumDrawableCount: keeps what BG3 asks for meanwhile, which limits the stand-ins, and which the layer gets back when
-// Frame Generation goes off. The thread takes real drawables from the method behind ours. All that BG3 or the renderer does with
-// a stand-in goes to the stand-in itself. Order:
-// closeWindow() calls presentOrdered() right after the frame's commits; that signals an event on the frame's queue, and the
-// copies wait for it on theirs. BG3's command buffer is not used. Only a frame that BG3 drew itself is ordered by its own buffer.
-// Why a second queue: a wait for a drawable or for the frame holds up everything behind it on its queue, and a copy committed
-// after the next frame would run behind that frame's work. Measured with a loaded GPU: with about 30 ms of GPU work a frame the generated image's copy was done 11 to 19 ms after
-// its frame on a second queue and 33 ms after it on the frame's queue (vsync on), 0.1 ms against 10 to 29 ms (vsync off); two
-// copies a frame on a second queue cost the renderer nothing that could be measured. The Metal HUD draws into images presented
-// this way; it does not draw into Metal 3 presents once the process has presented with Metal 4. Any failure is fatal().
+// real drawables on the frame's own queue. How BG3 gets here: presentStart() puts itself in front of two methods of CAMetalLayer.
+// nextDrawable hands out a stand-in while the menu's checkbox is on, and the layer then holds three drawables (two images a frame
+// need them); setMaximumDrawableCount: keeps what BG3 asks for meanwhile, which limits the stand-ins, and which the layer gets
+// back when Frame Generation goes off. The real drawables come from the method behind ours. All that BG3 or the renderer does
+// with a stand-in goes to the stand-in itself. Order: a stand-in is submitted right after the commit of the work that drew it, so
+// its copies follow that work on the same queue, behind a barrier. No event is waited for: Metal 4 gives up such a wait after 4 s,
+// says nothing, and would copy an image that is not drawn yet.
+// Presenting does not block, but a drawable has to be free: nextDrawable holds the render thread and waitForDrawable the queue
+// until the screen lets one go. Measured offline (small window, 120 Hz, vsync on) against a thread with a queue of its own: as
+// many frames or more at every load, and without a frame cap 49 to 83 ms from a frame's start to its real image instead of 72 to
+// 145; little difference at a cap of 30 fps. The Metal HUD draws into images presented this way; it does not draw into Metal 3
+// presents once the process has presented with Metal 4. Any failure is fatal().
 #pragma once
 #import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
@@ -24,30 +23,27 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
-#include <deque>
-#include <mach/mach_time.h>
 #include <memory>
 #include <mutex>
 #include <objc/runtime.h>
-#include <pthread.h>
 #include <string>
-#include <thread>
 #include <unordered_map>
 #include <vector>
 
 struct PresentHost {
-    id<MTL4CommandQueue> renderer;      /* the frame's queue */
+    id<MTL4CommandQueue> queue;         /* the renderer's */
+    std::mutex *order;                  /* held around every call to it */
     bool (*wanted)();                   /* is Frame Generation on? Null: never, nothing to do */
     void (*fatal)(const std::string &); /* reports */
 };
 [[maybe_unused]] static void
 presentStart(const PresentHost &host); // once, when the queue is there: from here on the layer's drawables go through us
 [[maybe_unused]] static void
-presentOrdered(id drawable); // render thread, with the queue's lock held, right after the commits of a frame of ours drawn into
-                             // this stand-in: its copies wait for all of them
+presentCommitted(); // render thread, with the queue's lock held, right after the commits of a frame of ours: generated images
+                    // that no frame shows are free again when the GPU is past them
 [[maybe_unused]] static bool presentStandIn(id drawable); // one of ours
 [[maybe_unused]] static void
-presentRest(); // after an error: BG3 gets the layer's own drawables again. What ours still holds is shown, and its thread ends
+presentRest(); // after an error: BG3 gets the layer's own drawables again. A stand-in that BG3 still holds is shown
 
 namespace present {
 struct Pool;
@@ -58,22 +54,19 @@ struct Pool;
     CAMetalLayer *on;
     std::shared_ptr<present::Pool> pool;
     NSUInteger number;
-    uint64_t order;               /* presentOrdered()'s value: 0 for a frame that is not ours */
-    id<MTLSharedEvent> orderedBy; /* the event it is a value of */
     std::mutex lock;
     bool submitted;
     NSMutableArray *handlers;
     std::atomic<double> shown;
 }
-- (void)orderedBy:(id<MTLSharedEvent>)event value:(uint64_t)value;
 - (id<MTLTexture>)generatedTargetLike:
     (id<MTLTexture>)texture; // for the frame's generated image, on loan until it is submitted or dropped
 - (void)dropGenerated:(id<MTLTexture>)texture;
 - (void)submitGenerated:(id<MTLTexture>)generated
-            afterBuffer:(id)buffer
                interval:(double)interval
-                minimum:(double)minimum; // the frame is drawn: show it, the generated image first when there is one
-- (NSArray *)take;                       // hands the texture and its slot to the thread exactly once: the handlers BG3 added
+                minimum:(double)minimum; // all work that draws the frame is committed to the queue, or done: show it, the
+                                         // generated image first when there is one
+- (NSArray *)take;                       // hands over the texture and its slot exactly once: the handlers BG3 added
 @end
 
 namespace present {
@@ -100,20 +93,14 @@ static Split split(double interval, double minimum, double refresh, double step)
 // Textures for stand-ins or for generated images. One on loan belongs to its borrower, who keeps the pool alive; it comes back
 // when the GPU is done with it, so nothing here is ever in use on the GPU when a pool is let go (a resize, leaving Frame
 // Generation). Metal 4 command buffers retain nothing.
-static void resident(id<MTLResidencySet> set, bool add);     // on the copies' queue, or off it
-static void grow(id<MTLResidencySet> set, id<MTLTexture> t); // not while the copies' queue commits
 struct Pool {
-    id<MTL4CommandQueue> queue;
+    id<MTLDevice> device;
     size_t w, h;
     MTLPixelFormat format;
-    id<MTLResidencySet> set;
+    size_t made = 0;
     std::mutex m;
     std::vector<id<MTLTexture>> idle;
-    Pool(id<MTL4CommandQueue> q, size_t w, size_t h, MTLPixelFormat f) : queue(q), w(w), h(h), format(f) {
-        set = [q.device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:nil];
-        resident(set, true);
-    } // the queue that copies from them
-    ~Pool() { resident(set, false); }
+    Pool(id<MTLDevice> d, size_t w, size_t h, MTLPixelFormat f) : device(d), w(w), h(h), format(f) {}
     id<MTLTexture> take() {
         std::lock_guard<std::mutex> hold(m);
         if (!idle.empty()) {
@@ -121,14 +108,11 @@ struct Pool {
             idle.pop_back();
             return t;
         }
-        if (!set) return nil;
         auto *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:w height:h mipmapped:NO];
         d.storageMode = MTLStorageModePrivate;
         d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-        id<MTLTexture> t = [queue.device newTextureWithDescriptor:d];
-        if (t) {
-            grow(set, t);
-        }
+        id<MTLTexture> t = [device newTextureWithDescriptor:d];
+        if (t) made++;
         return t;
     }
     void give(id<MTLTexture> t) {
@@ -157,10 +141,7 @@ struct Task {
     id<MTLTexture> real, generated;
     std::shared_ptr<Pool> realPool, generatedPool;
     CAMetalLayer *layer;
-    id<MTLSharedEvent> event;
-    uint64_t value;  /* the copies wait for it; no event: no order */
-    double interval; /* BG3's work time: its interval less the waits for a stand-in */
-    double cadence;  /* BG3's interval between frames */
+    double interval; /* between BG3's frames */
     double minimum;  /* BG3's own minimum duration, negative: none */
     NSArray *handlers;
     __weak PresentStandIn *standIn;
@@ -176,54 +157,40 @@ struct Unused {
 }; // a generated image that was not used
 struct State {
     PresentHost host;
-    id<MTL4CommandQueue> queue;      /* the copies' */
-    id<MTLSharedEvent> ours, theirs; /* signalled by the frame's queue; by a Metal 3 buffer of a frame that BG3 drew */
-    uint64_t oursValue = 0;
-    std::atomic<uint64_t> theirsValue{0};
+    id<MTLSharedEvent> past; /* signalled on the queue behind frames with an unused generated image */
+    uint64_t pastValue = 0;
     MTLSharedEventListener *listener;
-    std::mutex m, own; /* own: around every call to the copies' queue; taken after m */
-    std::condition_variable wake;
-    std::deque<Task> tasks;
-    bool running = false, on = false; /* BG3 gets stand-ins */
+    std::mutex showing, m; /* showing: around one frame's two presents, taken first. Never m around the queue's lock: the renderer
+                              takes m with that lock held */
+    dispatch_queue_t late; /* shows what is presented without a place on the queue */
+    bool on = false; /* BG3 gets stand-ins */
     std::shared_ptr<Pool> standIns, generated;
     std::unordered_map<void *, std::shared_ptr<Pool>> lent; /* generated images out */
     std::vector<Unused> unstamped;
     Gate gate;
     std::atomic<NSUInteger> ids{0};
-    std::atomic<double> waited{0};
     std::vector<Cmd> cmds; /* idle ones */
     id<MTL4ArgumentTable> table;
     std::unordered_map<NSUInteger, id<MTLRenderPipelineState>> draws;
-    __weak CAMetalLayer *layer;
-    id<MTLResidencySet> layerSet; // the thread's
-    Count pairs, singles, copied, drawn, skipped, dropped, unshown, starved, overdue;
+    double cadence = 0; /* BG3's interval between frames, smoothed */
+    std::atomic<double> refresh{1.0 / 60}, granularity{0}; /* the display's */
+    unsigned refreshCheck = 0;
+    Count pairs, singles, copied, drawn, skipped, dropped, unshown, starved;
     struct Held {
         id<MTLTexture> target;
         std::shared_ptr<std::atomic<int>> pending;
+        uint64_t last;
     };
     std::vector<Held> held;
-    id<MTLResidencySet> heldSet; /* the drawables' textures, resident and alive until the copies into them are done, whatever the
-                                    layer does with a presented drawable. The thread's */
+    uint64_t puts = 0;
+    id<MTLResidencySet> heldSet; /* on the queue: the images and the drawables' textures, resident and alive until the copies are
+                                    done, whatever the layer does with a presented drawable */
 };
 static std::atomic<bool> resting{false};
-static State &p = *new State;   // never destroyed: the thread is detached and may still present while the process exits
+static State &p = *new State;   // never destroyed: the GPU's handlers may still run while the process exits
 static IMP nextReal, countReal; // CAMetalLayer's own
 static id<CAMetalDrawable> realNext(CAMetalLayer *layer) { return ((id (*)(id, SEL))nextReal)(layer, @selector(nextDrawable)); }
 static void fatal(const std::string &what) { p.host.fatal(what); }
-static void resident(id<MTLResidencySet> set, bool add) {
-    if (!set) return;
-    std::lock_guard<std::mutex> held(p.own);
-    if (add)
-        [p.queue addResidencySet:set];
-    else
-        [p.queue removeResidencySet:set];
-}
-static void grow(id<MTLResidencySet> set, id<MTLTexture> t) {
-    std::lock_guard<std::mutex> held(p.own);
-    [set addAllocation:t];
-    [set commit];
-}
-
 static NSView *viewFor(NSView *view, CAMetalLayer *layer) {
     if (view.layer == layer) return view;
     for (NSView *child in view.subviews)
@@ -242,21 +209,14 @@ static NSScreen *screenFor(CAMetalLayer *layer) {
     if (!window) window = NSApp.keyWindow ?: NSApp.mainWindow;
     return window.screen ?: NSScreen.mainScreen;
 }
-static void waitUntilMediaTime(CFTimeInterval target) {
-    static mach_timebase_info_data_t info;
-    if (!info.denom) mach_timebase_info(&info);
-    double delay = target - CACurrentMediaTime();
-    if (delay > 0) mach_wait_until(mach_absolute_time() + (uint64_t)(delay * 1e9 * info.denom / info.numer));
-} // both use the host clock
-
-// One image into a real drawable, on the thread: after the drawable is free and the frame is done. A copy where the two match; a
+// One image into a real drawable, behind all that is on the queue and when the drawable is free. A copy where the two match; a
 // draw into a drawable that only takes draws (framebufferOnly) or that has another size or format (the window was resized after
 // BG3 took the stand-in).
 static id<MTLRenderPipelineState> drawFor(MTLPixelFormat format) {
     auto &state = p.draws[format];
     if (state) return state;
     NSError *error = nil;
-    id<MTLDevice> device = p.queue.device;
+    id<MTLDevice> device = p.host.queue.device;
     id<MTLLibrary> library =
         [device newLibraryWithSource:@"#include <metal_stdlib>\nusing namespace metal;\n"
                                       "struct V{float4 p [[position]];float2 uv;};vertex V Vertex(uint i [[vertex_id]]){float2 "
@@ -275,9 +235,18 @@ static id<MTLRenderPipelineState> drawFor(MTLPixelFormat format) {
               (error.localizedDescription.UTF8String ?: ""));
     return state;
 }
-static bool put(id<MTLTexture> from, id<CAMetalDrawable> to, const Task &task, void (^done)()) {
+static bool letGo(uint64_t unused) { // with 'showing' and the queue's lock: of textures that no copy uses, nor used lately
+    const size_t n = p.held.size();
+    std::erase_if(p.held, [&](auto &x) {
+        if (*x.pending || p.puts - x.last < unused) return false;
+        [p.heldSet removeAllocation:x.target];
+        return true;
+    });
+    return p.held.size() != n;
+}
+static bool put(id<MTLTexture> from, id<CAMetalDrawable> to, void (^done)()) {
     constexpr MTLStages All = MTLStageVertex | MTLStageFragment | MTLStageDispatch | MTLStageBlit;
-    id<MTLDevice> device = p.queue.device;
+    id<MTLDevice> device = p.host.queue.device;
     id<MTLTexture> target = to.texture;
     Cmd c{};
     {
@@ -332,206 +301,117 @@ static bool put(id<MTLTexture> from, id<CAMetalDrawable> to, const Task &task, v
         p.drawn++;
     }
     [c.buffer endCommandBuffer];
-    std::shared_ptr<std::atomic<int>> pending;
-    if (!p.heldSet) {
-        p.heldSet = [device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:nil];
-        if (!p.heldSet) {
-            fatal("Frame Generation: no residency set for the drawables.");
-            return false;
-        }
-        resident(p.heldSet, true);
-    }
-    {
-        std::lock_guard<std::mutex> changing(p.own);
-        bool changed = false;
-        for (auto &x : p.held)
-            if (x.target == target) pending = x.pending;
-        if (!pending) {
-            pending = std::make_shared<std::atomic<int>>(0);
-            p.held.push_back({target, pending});
-            [p.heldSet addAllocation:target];
-            changed = true;
-        }
-        ++*pending;
-        for (size_t i = 0; i < p.held.size() && p.held.size() > 4;) {
-            auto &x = p.held[i];
-            if (*x.pending) {
-                i++;
-                continue;
-            }
-            [p.heldSet removeAllocation:x.target];
-            p.held.erase(p.held.begin() + i);
-            changed = true;
-        } /* a layer has three at most: more are from before a resize */
-        if (changed) [p.heldSet commit];
-    }
     auto *options = [MTL4CommitOptions new];
+    std::lock_guard<std::mutex> ordered(*p.host.order);
+    std::vector<std::shared_ptr<std::atomic<int>>> pending;
+    bool changed = false;
+    p.puts++;
+    for (id<MTLTexture> t : {from, target}) {
+        auto x = std::find_if(p.held.begin(), p.held.end(), [&](auto &h) { return h.target == t; });
+        if (x == p.held.end()) {
+            p.held.push_back({t, std::make_shared<std::atomic<int>>(0), 0});
+            [p.heldSet addAllocation:t];
+            changed = true;
+            x = p.held.end() - 1;
+        }
+        x->last = p.puts;
+        ++*x->pending;
+        pending.push_back(x->pending);
+    }
+    changed |= letGo(16); /* what is not used any more is from before a resize */
+    if (changed) [p.heldSet commit];
     [options addFeedbackHandler:^(id<MTL4CommitFeedback> f) {
       {
           std::lock_guard<std::mutex> hold(p.m);
           p.cmds.push_back(c);
       }
       (void)to;
-      (void)target;
-      --*pending;
+      for (auto &x : pending) --*x;
       done();
       if (f.error)
           fatal(std::string("Frame Generation: GPU error in a copy: ") + (f.error.localizedDescription.UTF8String ?: ""));
     }];
-    std::lock_guard<std::mutex> held(p.own);
     id<MTL4CommandBuffer> b = c.buffer;
-    [p.queue waitForDrawable:to];
-    if (task.event)
-        [p.queue waitForEvent:task.event value:task.value]; /* one queue runs in commit order */
-    [p.queue commit:&b count:1 options:options];
-    [p.queue signalDrawable:to];
+    [p.host.queue waitForDrawable:to];
+    [p.host.queue commit:&b count:1 options:options];
+    [p.host.queue signalDrawable:to];
     return true;
 }
 
-static void run() {
-    pthread_setname_np("BG3 Frame Generation Present (Metal 4)");
-    // Each rendered frame yields a generated and a real image that finish on the GPU at about the same time. To look smooth they
-    // must reach the display about half a frame interval apart, generated first. Vsync on: minimum durations, see split().
-    // Standalone at 120 Hz, two presents every 50 ms with display sync off: 118 of 120 shown, every gap exactly 25 ms (plain
-    // presents: 59 of 120 shown); live at about 20 rendered fps this was much smoother than plain presents, which dropped 20-28%
-    // of the generated images.
-    // Vsync off, at any rate: timed presents composite a window, and the minimum durations would cap a faster BG3's frame rate
-    // (standalone at 125 pairs/s: exactly 120 images/s, falling behind); presenting both images at once shows the generated one
-    // for a sliver at most (live: very jittery). So the generated image is presented when its copy is done, and the real one half
-    // an interval later, tearing as vsync off does without Frame Generation. The wait is skipped when BG3's next frame is already
-    // queued, so this thread never falls behind. Switching between timed and plain presents near half the refresh rate flipped
-    // the window between composited and direct (live, windowed), so vsync off is always plain. BG3's buffering sets the stand-ins
-    // in flight on every path, less the drawable on screen as without Frame Generation: one when double-buffered, for lower
-    // latency, otherwise two (live at 32 fps, triple-buffered: 47 ms from commit to display with one stand-in, 107 ms with three;
-    // one cost frames with vsync off, where BG3 always asks for three, and held BG3 at about 40 fps: it waited on this thread's
-    // spacing). Both copies are committed at once, and the stand-in is released when the real copy completes, before any wait:
-    // BG3 never waits for this thread's pacing. (Designs that waited for the display held stand-ins and slowed BG3 to about 13
-    // fps.)
-    double smoothedCadence = 0;
-    auto refresh = std::make_shared<std::atomic<double>>(1.0 / 60), granularity = std::make_shared<std::atomic<double>>(0);
-    unsigned refreshCheck = 0; // the display's, read on the main thread now and then: the window can move
-    for (;;) @autoreleasepool {
-            Task task;
-            {
-                std::unique_lock<std::mutex> hold(p.m);
-                p.wake.wait(hold, [] { return !p.on || !p.tasks.empty(); });
-                if (p.tasks.empty()) {
-                    resident(p.layerSet, false);
-                    p.layerSet = nil;
-                    p.layer = nil;
-                    p.running = false;
-                    return;
-                } // Frame Generation is off and what was queued is shown. This thread owns nothing that a release could free: it
-                  // never joins
-                task = std::move(p.tasks.front());
-                p.tasks.pop_front();
-            }
-            if (task.cadence > 0) {
-                double sample = fmin(fmax(task.cadence, 1.0 / 240), 0.1);
-                smoothedCadence = smoothedCadence > 0 ? smoothedCadence * 0.75 + sample * 0.25 : sample;
-            }
-            const double interval =
-                smoothedCadence > 0 ? smoothedCadence : 1.0 / 60; // presentation follows BG3's actual frame interval
-            if (refreshCheck++ % 30 == 0) {
-                CAMetalLayer *layer = task.layer;
-                dispatch_async(dispatch_get_main_queue(), ^{
-                  NSScreen *screen = screenFor(layer);
-                  NSInteger fps = screen.maximumFramesPerSecond;
-                  if (fps > 0) {
-                      refresh->store(1.0 / fps);
-                      granularity->store(fmax(screen.displayUpdateGranularity, 0));
-                  }
-                });
-            }
-            if (task.layer != p.layer) {
-                resident(p.layerSet, false);
-                p.layer = task.layer;
-                p.layerSet = task.layer.residencySet;
-                resident(p.layerSet, true);
-            } // on the queue that writes its drawables
-            const bool spaced = !task.layer.displaySyncEnabled;
-            const Split s = split(interval, task.minimum, refresh->load(), granularity->load());
-            dispatch_semaphore_t generatedReady = spaced ? dispatch_semaphore_create(0) : nil,
-                                 realReady = spaced ? dispatch_semaphore_create(0) : nil;
-            id<CAMetalDrawable> generatedDrawable = nil;
-            if (task.generated) {
-                generatedDrawable = realNext(task.layer);
-                auto pool = task.generatedPool;
-                id<MTLTexture> generated = task.generated;
-                if (generatedDrawable) {
-                    if (!put(generated, generatedDrawable, task, ^{
-                          if (pool) pool->give(generated);
-                          if (generatedReady) dispatch_semaphore_signal(generatedReady);
-                        }))
-                        return;
-                    if (!spaced) [generatedDrawable presentAfterMinimumDuration:s.generated];
-                } else {
-                    if (pool) pool->give(generated);
-                    p.skipped++;
-                }
-            } // BG3 may hold the remaining drawables briefly (while leaving Frame Generation): the frame goes without its
-              // generated image
-            const dispatch_time_t limit = dispatch_time(DISPATCH_TIME_NOW, (int64_t)((interval + 0.2) * NSEC_PER_SEC));
-            id<CAMetalDrawable> drawable = realNext(task.layer);
-            auto pool = task.realPool;
-            id<MTLTexture> real = task.real;
-            if (!drawable) {
-                pool->give(real);
-                p.gate.release();
-                p.dropped++;
-                if (spaced && generatedDrawable && !dispatch_semaphore_wait(generatedReady, limit)) [generatedDrawable present];
-                continue;
-            } // dropping one frame is recoverable; never end the game for it
-            NSArray *handlers = task.handlers;
-            __weak PresentStandIn *standIn = task.standIn;
-            [drawable addPresentedHandler:^(id<MTLDrawable> d) {
-              PresentStandIn *owner = standIn;
-              if (owner) owner->shown = d.presentedTime;
-              for (MTLDrawablePresentedHandler h in handlers) h(owner ?: d);
-            }];
-            if (!put(real, drawable, task, ^{
-                  pool->give(real);
-                  p.gate.release();
-                  if (realReady) dispatch_semaphore_signal(realReady);
-                }))
-                return;
-            if (!spaced) {
-                if (generatedDrawable)
-                    [drawable presentAfterMinimumDuration:s.real];
-                else
-                    [drawable present];
-            } // a frame without a generated image (menus, loading) shows at once
-            else {
-                auto backlog = [] {
-                    std::lock_guard<std::mutex> hold(p.m);
-                    return !p.tasks.empty();
-                };
-                CFTimeInterval realAt = 0;
-                if (generatedDrawable) {
-                    if (!dispatch_semaphore_wait(generatedReady, limit)) {
-                        [generatedDrawable present];
-                        realAt = CACurrentMediaTime() + interval * 0.5;
-                    } else
-                        p.overdue++;
-                }
-                if (!dispatch_semaphore_wait(realReady, limit)) {
-                    if (realAt > 0 && !backlog()) waitUntilMediaTime(realAt);
-                    [drawable present];
-                } else
-                    p.overdue++;
-            }
-            if (generatedDrawable)
-                p.pairs++;
-            else
-                p.singles++;
+// Each rendered frame yields a generated and a real image. To look smooth they must be on screen about half a frame interval
+// apart, generated first: by minimum durations, see split(). Frame Generation needs BG3's vsync. BG3's buffering sets the
+// stand-ins in flight, less the drawable on screen as without Frame Generation; one is released when its real copy completes.
+static void show(const Task &task) {
+    std::lock_guard<std::mutex> alone(p.showing);
+    if (task.interval > 0) {
+        const double sample = fmin(fmax(task.interval, 1.0 / 240), 0.1);
+        p.cadence = p.cadence > 0 ? p.cadence * 0.75 + sample * 0.25 : sample;
+    }
+    if (p.refreshCheck++ % 30 == 0) { // the window can move to another screen
+        CAMetalLayer *layer = task.layer;
+        dispatch_async(dispatch_get_main_queue(), ^{
+          NSScreen *screen = screenFor(layer);
+          NSInteger fps = screen.maximumFramesPerSecond;
+          if (fps > 0) {
+              p.refresh.store(1.0 / fps);
+              p.granularity.store(fmax(screen.displayUpdateGranularity, 0));
+          }
+        });
+    }
+    const Split s = split(p.cadence > 0 ? p.cadence : 1.0 / 60, task.minimum, p.refresh.load(), p.granularity.load());
+    bool pair = false, none = false;
+    if (task.generated) {
+        auto pool = task.generatedPool;
+        id<MTLTexture> generated = task.generated;
+        const double start = CACurrentMediaTime();
+        id<CAMetalDrawable> drawable = realNext(task.layer);
+        void (^done)() = ^{
+          if (pool) pool->give(generated);
+        };
+        if (!drawable) {
+            done();
+            p.skipped++;
+            none = CACurrentMediaTime() - start > 0.5; // the screen takes nothing now (it is off): BG3 is not held up twice
+        } else if (put(generated, drawable, done)) {
+            [drawable presentAfterMinimumDuration:s.generated];
+            pair = true;
         }
+    } // without a drawable the frame goes without its generated image
+    auto pool = task.realPool;
+    id<MTLTexture> real = task.real;
+    void (^done)() = ^{
+      pool->give(real);
+      p.gate.release();
+    };
+    id<CAMetalDrawable> drawable = none ? nil : realNext(task.layer);
+    if (!drawable) {
+        done();
+        p.dropped++;
+        return;
+    } // dropping one frame is recoverable; never end the game for it
+    NSArray *handlers = task.handlers;
+    __weak PresentStandIn *standIn = task.standIn;
+    [drawable addPresentedHandler:^(id<MTLDrawable> d) {
+      PresentStandIn *owner = standIn;
+      if (owner) owner->shown = d.presentedTime;
+      for (MTLDrawablePresentedHandler h in handlers) h(owner ?: d);
+    }];
+    if (!put(real, drawable, done)) {
+        done();
+        return;
+    }
+    if (pair)
+        [drawable presentAfterMinimumDuration:s.real], p.pairs++;
+    else
+        [drawable present], p.singles++; // a frame without a generated image (menus, loading) shows at once
 }
 
 // ---- what BG3 and the renderer ask for
 static std::shared_ptr<Pool> poolFor(std::shared_ptr<Pool> State::*which, size_t w, size_t h, MTLPixelFormat format) {
     std::lock_guard<std::mutex> hold(p.m);
     auto &pool = p.*which;
-    if (!pool || pool->w != w || pool->h != h || pool->format != format) pool = std::make_shared<Pool>(p.queue, w, h, format);
+    if (!pool || pool->w != w || pool->h != h || pool->format != format)
+        pool = std::make_shared<Pool>(p.host.queue.device, w, h, format);
     return pool;
 } // a resize replaces the pool; textures in flight keep the old one alive
 // Like -[CAMetalLayer nextDrawable]: blocks (up to one second) while BG3's buffering (clamped to 2...3, less one for the drawable
@@ -540,21 +420,15 @@ static id next(CAMetalLayer *layer, NSUInteger limit) {
     const size_t w = (size_t)layer.drawableSize.width, h = (size_t)layer.drawableSize.height;
     const MTLPixelFormat format = layer.pixelFormat;
     if (!w || !h) return nil;
-    if (layer.device != p.queue.device) {
+    if (layer.device != p.host.queue.device) {
         fatal("Frame Generation: the layer is on another device than our queue.");
         return nil;
     }
     {
         std::lock_guard<std::mutex> hold(p.m);
         p.on = true;
-        if (!p.running) {
-            p.running = true;
-            std::thread(run).detach();
-        }
     }
-    const double start = CACurrentMediaTime();
     const bool acquired = p.gate.acquire(std::min<size_t>(std::max<size_t>(limit, 2), 3) - 1, 1);
-    p.waited.fetch_add(CACurrentMediaTime() - start);
     if (!acquired) {
         p.starved++;
         return nil;
@@ -589,7 +463,7 @@ static void back(const Unused &x) {
     if (!x.back->exchange(true)) x.pool->give(x.texture);
 }
 // A generated image that no frame shows. It returns to its pool when the GPU is past the frame that may have drawn into it:
-// presentOrdered() says when for a frame of ours, the next one at the latest.
+// presentCommitted() says when.
 static void discard(id<MTLTexture> texture) {
     Unused x{texture, nullptr, std::make_shared<std::atomic<bool>>(false)};
     {
@@ -602,48 +476,33 @@ static void discard(id<MTLTexture> texture) {
         }
     }
 }
-// The stand-in is done on the CPU: BG3 commits its frame buffer, or presented the drawable itself. `generated` is shown first
-// when there is one.
-static void submit(PresentStandIn *standIn, id<MTLTexture> generated, id buffer, double interval, double minimum) {
+static void submit(PresentStandIn *standIn, id<MTLTexture> generated, double interval, double minimum) {
     NSArray *handlers = [standIn take];
     if (!handlers) return;
-    const double waited = p.waited.exchange(0), cadence = interval;
-    if (interval > 0) interval = fmax(interval - waited, 1.0 / 240); // time blocked on a stand-in is not BG3's work
-    Task task{standIn->image, generated, standIn->pool, nullptr,  standIn->on, nil, 0,
-              interval,       cadence,   minimum,       handlers, standIn};
-    if (standIn->order)
-        task.event = standIn->orderedBy, task.value = standIn->order; // a frame of ours: BG3's buffer plays no part
-    else if (buffer) {
-        if (![buffer respondsToSelector:@selector(encodeSignalEvent:value:)]) {
-            fatal("Frame Generation: a frame that is not ours came with a buffer that cannot signal.");
-            return;
-        }
-        task.event = p.theirs;
-        task.value = ++p.theirsValue;
-        [(id<MTLCommandBuffer>)buffer encodeSignalEvent:p.theirs value:task.value];
-    } // BG3 drew it: behind that buffer
-    std::lock_guard<std::mutex> hold(p.m);
+    Task task{standIn->image, generated, standIn->pool, nullptr, standIn->on, interval, minimum, handlers, standIn};
     if (generated) {
+        std::lock_guard<std::mutex> hold(p.m);
         auto i = p.lent.find((__bridge void *)generated);
         if (i != p.lent.end()) task.generatedPool = i->second, p.lent.erase(i);
     }
-    p.tasks.push_back(std::move(task));
-    if (!p.running) {
-        p.running = true;
-        std::thread(run).detach();
-    }
-    p.wake.notify_all();
+    @autoreleasepool {
+        show(task);
+    } // the layer gets its drawables back at once
 }
-// Frame Generation is off: the pools go, and the thread when it has shown what was queued.
+// Frame Generation is off: the pools go, and what the copies held, when they are done.
 static void leave() {
+    std::shared_ptr<Pool> a, b;
     {
         std::lock_guard<std::mutex> hold(p.m);
-        if (!p.on) return;
         p.on = false;
-        p.standIns = nullptr;
-        p.generated = nullptr;
+        a.swap(p.standIns);
+        b.swap(p.generated);
     }
-    p.wake.notify_all();
+    std::unique_lock<std::mutex> alone(p.showing, std::try_to_lock);
+    if (!alone || p.held.empty()) return;
+    std::lock_guard<std::mutex> ordered(*p.host.order);
+    if (letGo(0)) [p.heldSet commit];
+    p.cadence = 0;
 }
 // ---- CAMetalLayer's two methods.
 static const void *bg3Count() {
@@ -696,10 +555,6 @@ static bool hookLayer() {
 - (NSUInteger)drawableID {
     return number;
 }
-- (void)orderedBy:(id<MTLSharedEvent>)event value:(uint64_t)value {
-    orderedBy = event;
-    order = value;
-}
 - (CFTimeInterval)presentedTime {
     return shown;
 }
@@ -726,12 +581,12 @@ static bool hookLayer() {
 - (void)dropGenerated:(id<MTLTexture>)texture {
     present::discard(texture);
 }
-- (void)submitGenerated:(id<MTLTexture>)generated afterBuffer:(id)buffer interval:(double)interval minimum:(double)minimum {
-    present::submit(self, generated, buffer, interval, minimum);
+- (void)submitGenerated:(id<MTLTexture>)generated interval:(double)interval minimum:(double)minimum {
+    present::submit(self, generated, interval, minimum);
 }
 - (void)present {
-    present::submit(self, nil, nil, 0, -1);
-} // without a command buffer: no order
+    dispatch_async(present::p.late, ^{ present::submit(self, nil, 0, -1); });
+} // from a completion handler, of a frame BG3 drew on Metal 3: its work is done. The wait for a drawable is not the handler's
 - (void)presentAtTime:(CFTimeInterval)time {
     [self present];
 }
@@ -744,36 +599,37 @@ static void presentStart(const PresentHost &host) {
     using namespace present;
     p.host = host;
     if (!host.wanted) return;
-    id<MTLDevice> device = host.renderer.device;
-    auto *d = [MTL4CommandQueueDescriptor new];
-    d.label = @"BG3 Frame Generation presentation (Metal 4)";
-    p.queue = [device newMTL4CommandQueueWithDescriptor:d error:nil];
-    p.ours = [device newSharedEvent];
-    p.theirs = [device newSharedEvent];
-    p.listener = [[MTLSharedEventListener alloc]
-        initWithDispatchQueue:dispatch_queue_create("bg3mfx.metal4.present", DISPATCH_QUEUE_SERIAL)];
-    if (!p.queue || !p.ours || !p.theirs || !p.listener) {
-        fatal("Frame Generation: no queue or event for presenting.");
+    id<MTLDevice> device = host.queue.device;
+    p.past = [device newSharedEvent];
+    p.heldSet = [device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:nil];
+    p.late = dispatch_queue_create("bg3mfx.metal4.present", DISPATCH_QUEUE_SERIAL);
+    p.listener = [[MTLSharedEventListener alloc] initWithDispatchQueue:p.late];
+    if (!p.past || !p.heldSet || !p.listener) {
+        fatal("Frame Generation: no event or residency set for presenting.");
         return;
+    }
+    {
+        std::lock_guard<std::mutex> ordered(*host.order);
+        [host.queue addResidencySet:p.heldSet];
     }
     if (!hookLayer()) fatal("Frame Generation: the layer has not the methods that we know.");
 }
 static bool presentStandIn(id drawable) {
-    return [drawable respondsToSelector:@selector(submitGenerated:afterBuffer:interval:minimum:)];
+    return [drawable respondsToSelector:@selector(submitGenerated:interval:minimum:)];
 }
 static void presentRest() { present::resting = true; }
-static void presentOrdered(id drawable) {
+static void presentCommitted() {
     using namespace present;
-    const uint64_t n = ++p.oursValue;
-    [p.host.renderer signalEvent:p.ours value:n];
-    [(PresentStandIn *)drawable orderedBy:p.ours value:n];
     std::vector<Unused> unused;
     {
         std::lock_guard<std::mutex> hold(p.m);
         unused.swap(p.unstamped);
     }
+    if (unused.empty()) return;
+    const uint64_t n = ++p.pastValue;
+    [p.host.queue signalEvent:p.past value:n];
     for (size_t i = 0; i < unused.size(); i++) {
         const Unused x = unused[i]; /* a copy: a block keeps a reference as a reference */
-        if (!x.back->load()) [p.ours notifyListener:p.listener atValue:n block:^(id<MTLSharedEvent>, uint64_t) { back(x); }];
+        [p.past notifyListener:p.listener atValue:n block:^(id<MTLSharedEvent>, uint64_t) { back(x); }];
     }
 }

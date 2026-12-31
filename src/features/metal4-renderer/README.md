@@ -73,9 +73,14 @@ leave stages out: the renderer has no waits for added or moved ones.
 | [`Pacing.h`](Pacing.h) | Time on screen for each image |
 | [`metalfx/`](metalfx/) | Follows the scene through BG3's passes, runs the scalers and the frame interpolator, and presents |
 
-**One queue.** All of BG3's and MetalFX's work is on it. Frame Generation's thread
-copies its images to the screen on a second queue: a copy that waits for a drawable
-would otherwise hold up the next frame.
+**One queue.** All of BG3's and MetalFX's work is on it, and so are Frame Generation's
+copies to the screen. They follow the frame that drew the images, behind a barrier,
+with no timed wait: Metal 4 gives up a wait for an event after 4 seconds and says
+nothing, so after a long stall a second queue could show a black or old image.
+Measured offline on December 31, 2026 (M5 Pro, small window, 120 Hz, made-up GPU
+load), one queue rendered as many frames as a second queue with its own thread, or
+more. Without a frame cap, a frame's real image was on screen 49 to 83 ms after the
+frame's start, instead of 72 to 145 ms. At a 30 fps cap the two were about the same.
 
 **Waits.** Metal 4 does not track dependencies. `Waits.h` lists, for each command
 list, the earlier lists it waits for. It is generated from BG3's executable and

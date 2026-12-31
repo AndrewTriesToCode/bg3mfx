@@ -544,13 +544,12 @@ bool fxInterpolate() { // the image between the last two frames, for compose.int
     [b endCommandBuffer];
     return true;
 }
-void fxPresent(
-    id<MTLCommandBuffer> bg3) { // at BG3's commit: its buffer waits for our frame, so the presenter's signal belongs behind that
-    if (!standInDrawable) return;
+void fxPresent() { // at BG3's commit, when it has asked for its present: our frame is on the queue
     PresentStandIn *d = (id)standInDrawable;
     id<MTLTexture> g = standInGenerated;
     standInDrawable = nil;
     standInGenerated = nil;
-    [d submitGenerated:g afterBuffer:bg3 interval:g ? standInInterval : 0 minimum:standInMinimum];
+    if (!d) return;
+    [d submitGenerated:g interval:g ? standInInterval : 0 minimum:standInMinimum];
     standInMinimum = -1;
 }

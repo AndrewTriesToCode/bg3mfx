@@ -497,7 +497,7 @@ bool closeWindow() { // false: BG3 drew the frame
     if (!buffers.empty()) [queue commit:buffers.data() count:buffers.size() options:o];
     if (drawable) {
         if (standIn_)
-            standInDrawable = drawable, presentOrdered(drawable);
+            standInDrawable = drawable, presentCommitted();
         else
             [queue signalDrawable:drawable];
         ourDrawable = (__bridge void *)drawable;

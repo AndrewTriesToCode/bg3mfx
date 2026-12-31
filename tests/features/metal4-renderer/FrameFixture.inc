@@ -29,7 +29,7 @@ Blob &blob(size_t n = 0x100) {
 - (void)present {
     shown++;
 }
-- (void)submitGenerated:(id)g afterBuffer:(id)b interval:(double)i minimum:(double)m {
+- (void)submitGenerated:(id)g interval:(double)i minimum:(double)m {
 }
 @end
 @interface FakeImage : NSObject {

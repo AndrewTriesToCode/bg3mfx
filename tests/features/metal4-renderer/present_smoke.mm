@@ -1,5 +1,5 @@
 // Presenter.h on made-up frames, in a small window that does not take the focus. A made-up renderer draws two flat colours on
-// its own queue, sometimes late on purpose, and hands them over as Encoding.h does. The real drawables that the presenting thread
+// its queue, sometimes late on purpose, and hands them over as Encoding.h does. The real drawables that the presenter
 // takes and every present it makes are recorded, and the images are read back: their colour says which frame was copied, pixels
 // of another colour are the Metal HUD. "rgba16float" as an argument: the same with Improved Display's drawable format.
 #define BG3MFX_METAL4_TEST 1
@@ -36,31 +36,26 @@ static void nap(double ms) {
 struct Present {
     void *drawable;
     double at, least; /* -1: a plain present */
-    bool thread;
     double done; /* when the call came back: a plain present of a window that the system composites can block for a long time */
 };
 static std::mutex recLock;
 static std::vector<Present> presents;
-static NSMutableArray *taken;                /* real drawables the thread took, in order */
-static std::vector<double> shownAt;          /* their presentedTime, in the order they were taken; 0: never on screen */
-static void (*ordered)(id) = presentOrdered; /* the call closeWindow() makes */
+static NSMutableArray *taken;                /* real drawables the presenter took, in order */
 static bool generation;
 static bool wanted() { return generation; }
 static void buffering(NSUInteger n) { layer.maximumDrawableCount = n; } // as BG3 does
-static bool onThread() {
-    char n[64] = "";
-    pthread_getname_np(pthread_self(), n, sizeof n);
-    return !strncmp(n, "BG3 Frame Gen", 13);
+static bool presenting() { // who asks the layer for a real drawable: the presenter, or this test as BG3 without Frame Generation
+    if (!generation) return false;
+    return !present::resting || !strcmp(dispatch_queue_get_label(DISPATCH_CURRENT_QUEUE_LABEL), "bg3mfx.metal4.present");
 }
-static std::atomic<int> starve{0};
-static bool keep = true, timing = false;
+static std::atomic<int> starve{0}, starveMs{0};
 static IMP nextWas, presentWas, presentLeastWas;
 static void presentRec(id self, SEL s) {
     size_t i;
     {
         std::lock_guard<std::mutex> hold(recLock);
         i = presents.size();
-        presents.push_back({(__bridge void *)self, now(), -1, onThread(), 0});
+        presents.push_back({(__bridge void *)self, now(), -1, 0});
     }
     ((void (*)(id, SEL))presentWas)(self, s);
     std::lock_guard<std::mutex> hold(recLock);
@@ -69,14 +64,15 @@ static void presentRec(id self, SEL s) {
 static void presentLeastRec(id self, SEL s, CFTimeInterval least) {
     {
         std::lock_guard<std::mutex> hold(recLock);
-        presents.push_back({(__bridge void *)self, now(), least, onThread(), 0});
+        presents.push_back({(__bridge void *)self, now(), least, 0});
     }
     ((void (*)(id, SEL, CFTimeInterval))presentLeastWas)(self, s, least);
 }
 static id layerNext(CAMetalLayer *self, SEL s) {
-    if (onThread()) {
+    if (presenting()) {
         if (starve > 0) {
             starve--;
+            usleep(starveMs * 1000);
             return nil;
         }
         id<CAMetalDrawable> d = ((id (*)(id, SEL))nextWas)(self, s);
@@ -87,20 +83,8 @@ static id layerNext(CAMetalLayer *self, SEL s) {
             presentLeastWas = method_setImplementation(class_getInstanceMethod(c, @selector(presentAfterMinimumDuration:)),
                                                        (IMP)presentLeastRec);
         }
-        if (timing) {
-            size_t i;
-            {
-                std::lock_guard<std::mutex> hold(recLock);
-                i = shownAt.size();
-                shownAt.push_back(-1);
-            }
-            [d addPresentedHandler:^(id<MTLDrawable> x) {
-              std::lock_guard<std::mutex> hold(recLock);
-              if (i < shownAt.size()) shownAt[i] = x.presentedTime;
-            }];
-        }
         std::lock_guard<std::mutex> hold(recLock);
-        if (keep) [taken addObject:d];
+        [taken addObject:d];
         return d;
     }
     return ((id (*)(id, SEL))nextWas)(self, s);
@@ -173,7 +157,6 @@ struct Opt {
     double real = .2, generated = .4;
     bool withGenerated = true, discard = false; /* the generated image is drawn but not shown, as dropGenerated() */
     int late = 0;                               /* ms: the frame's GPU work waits that long */
-    bool ordered = true;
     double interval = .04, minimum = -1;
     bool drop = false; /* BG3 lets go of the stand-in at once */
     CGSize resize = {0, 0};
@@ -186,7 +169,7 @@ struct Shot {
     double submitted = 0;
 };
 // One frame, handed over as Encoding.h does: the stand-in from the layer, a target for the generated image, the work committed on the
-// renderer's queue, presentOrdered(), then the stand-in's submit
+// renderer's queue, presentCommitted(), then the stand-in's submit
 static std::shared_ptr<Shot> frame(const Opt &o) {
     auto shot = std::make_shared<Shot>();
     @autoreleasepool {
@@ -222,10 +205,10 @@ static std::shared_ptr<Shot> frame(const Opt &o) {
                 g = nil;
             }
             [rq commit:&cb count:1];
-            if (o.ordered) ordered(d);
+            presentCommitted(); /* the call closeWindow() makes */
         }
         shot->submitted = now();
-        [presenter submitGenerated:g afterBuffer:nil interval:g ? o.interval : 0 minimum:o.minimum];
+        [presenter submitGenerated:g interval:g ? o.interval : 0 minimum:o.minimum];
         if (!o.drop) shot->standIn = d;
     }
     return shot;
@@ -313,7 +296,7 @@ static void tests() {
     });
     printf("screen: refresh %.3f ms, update step %.3f ms; HUD %s\n", refresh * 1e3, step * 1e3,
            getenv("MTL_HUD_ENABLED") ? "on" : "OFF (set MTL_HUD_ENABLED=1)");
-    PresentHost host{rq, wanted, [](const std::string &what) {
+    PresentHost host{rq, &sharedLock, wanted, [](const std::string &what) {
                          said = what;
                          printf("fatal: %s\n", what.c_str());
                      }};
@@ -322,8 +305,8 @@ static void tests() {
     printf("-- the layer's two methods are ours\n");
     @autoreleasepool {
         id<CAMetalDrawable> d = [layer nextDrawable];
-        expect(d && !presentStandIn(d) && !p.running && layer.maximumDrawableCount == 3,
-               "Frame Generation is off: BG3 gets the layer's own drawable, and no thread runs");
+        expect(d && !presentStandIn(d) && layer.maximumDrawableCount == 3,
+               "Frame Generation is off: BG3 gets the layer's own drawable");
         d = nil;
         buffering(2);
         expect(layer.maximumDrawableCount == 2, "BG3 sets the layer's number of drawables itself");
@@ -338,8 +321,7 @@ static void tests() {
         leaveGeneration();
         expect(layer.maximumDrawableCount == 2 && !p.on, "off again: the layer has BG3's last number");
         buffering(3);
-        for (int i = 0; i < 100 && p.running; i++) nap(5);
-        expect(!p.running && said.empty(), "and the thread has ended");
+        expect(said.empty(), "and nothing was reported");
     }
     generation = true;
     @autoreleasepool {
@@ -370,13 +352,13 @@ static void tests() {
                "a frame is at least two refreshes; BG3's interval is rounded down, the generated image gets the smaller half");
     }
 
-    printf("-- order: the copies wait for the frame's queue\n");
+    printf("-- order: the copies follow the frame on its queue\n");
     @autoreleasepool {
         for (int i = 0; i < 3; i++) {
             auto s = frame({});
             wait(s);
             collect(false);
-        } // the thread reads the screen's refresh after its first frame
+        } // the presenter reads the screen's refresh with its first frame
         auto s = frame({.real = .2, .generated = .4});
         bool shown = wait(s);
         auto r = collect();
@@ -390,16 +372,8 @@ static void tests() {
         double took = now() - s->submitted;
         r = collect();
         expect(shown && took > .14 && r.images.size() == 2 && near(r.images[0].green, .8) && near(r.images[1].green, .6),
-               "work that is 150 ms late on the renderer's queue: both copies wait for it");
+               "work that is 150 ms late on the queue: both copies come after it");
         s->standIn = nil;
-        s = frame({.real = 1, .generated = .9, .late = 150, .ordered = false});
-        shown = wait(s);
-        took = now() - s->submitted;
-        r = collect();
-        expect(shown && took < .1 && r.images.size() == 2 && !near(r.images[0].green, .9) && !near(r.images[1].green, 1),
-               "(control) without the signal from our queue the same frame is shown too early, with old images");
-        s->standIn = nil;
-        nap(200);
         s = frame({.real = .5, .generated = .3, .late = 80, .drop = true});
         shown = wait(s);
         r = collect();
@@ -416,25 +390,48 @@ static void tests() {
         [[cb renderCommandEncoderWithDescriptor:pass] endEncoding];
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
         [d addPresentedHandler:^(id<MTLDrawable>) { dispatch_semaphore_signal(done); }];
-        [(PresentStandIn *)d submitGenerated:nil afterBuffer:cb interval:0 minimum:-1];
+        [cb addCompletedHandler:^(id<MTLCommandBuffer>) { [d present]; }]; /* as leftOver() */
         d = nil;
         nap(100);
         [cb commit];
         shown = !dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
         r = collect();
         expect(shown && r.images.size() == 1 && near(r.images[0].green, .55),
-               "a frame that BG3 drew on Metal 3, committed 100 ms after it was handed over: the copy waits for that buffer");
+               "a frame that BG3 drew on Metal 3, committed 100 ms after its present: the copy comes after that buffer");
     }
 
-    printf("-- vsync on: minimum durations\n");
+    printf("-- a stall of more than 4 s, after which Metal 4 gives up any wait for an event\n");
+    @autoreleasepool {
+        leaveGeneration(); // new textures: a copy that ran too early would be black
+        nap(50);
+        leaveGeneration();
+        expect(!p.standIns && !p.generated && p.held.empty(), "nothing is kept from before");
+        generation = true;
+        auto stuck = [&](double real, double generated) { // by the copies: after a second the screen shows nothing by itself
+            auto s = frame({.real = real, .generated = generated, .late = 4600});
+            for (int i = 0; i < 1200 && p.gate.inFlight; i++) nap(5);
+            const double took = now() - s->submitted;
+            auto r = collect();
+            s->standIn = nil;
+            printf("       (copied after %.1f s: %d and %d of 255)\n", took, r.images.size() == 2 ? r.images[0].green : -1,
+                   r.images.size() == 2 ? r.images[1].green : -1);
+            return took > 3.5 && took < 5.5 && r.images.size() == 2 && near(r.images[0].green, generated) &&
+                   near(r.images[1].green, real);
+        };
+        expect(stuck(.7, .9), "the first frame with Frame Generation, stuck that long: both images are its own, not black");
+        wake();
+        expect(stuck(.35, .55), "a later one: its own images, not those of the frame before");
+        wake();
+    }
+
+    printf("-- minimum durations\n");
     @autoreleasepool {
         auto s = frame({.real = .3, .generated = .7});
         bool shown = wait(s);
         auto r = collect();
         auto x = present::split(.04, -1, refresh, step);
         s->standIn = nil;
-        expect(shown && r.presents.size() == 2 && r.presents[0].thread &&
-                   r.presents[0].drawable == (__bridge void *)r.drawables[0] && about(r.presents[0].least, x.generated) &&
+        expect(shown && r.presents.size() == 2 && r.presents[0].drawable == (__bridge void *)r.drawables[0] && about(r.presents[0].least, x.generated) &&
                    r.presents[1].drawable == (__bridge void *)r.drawables[1] && about(r.presents[1].least, x.real) &&
                    near(r.images[0].green, .7),
                "a pair at 25 fps: the generated image first, the frame's whole screen steps split between the two");
@@ -480,10 +477,16 @@ static void tests() {
                "no drawable at all: the frame is dropped, its slot is free, nothing fails");
         d = nil;
         buffering(3);
+        starve = 2, starveMs = 600;
+        dropped = p.dropped, t0 = now();
         s = frame({});
-        wait(s);
+        took = now() - t0;
+        expect(p.dropped == dropped + 1 && starve == 1 && took < .9,
+               "a screen that takes nothing: BG3 is held up once a frame, not for each image");
+        starve = 0, starveMs = 0;
         collect(false);
         s->standIn = nil;
+        wake();
     }
 
     printf("-- buffering\n");
@@ -533,38 +536,12 @@ static void tests() {
         }
     } // after a second without a present the screen shows the next image only with the one after it (any window, Metal 3 too)
 
-    printf("-- vsync off: the real image half an interval after the generated one\n");
-    @autoreleasepool {
-        layer.displaySyncEnabled = NO;
-        auto s = frame({.real = .25, .generated = .65});
-        bool shown = wait(s);
-        auto r = collect();
-        s->standIn = nil;
-        double gap = r.presents.size() == 2 ? r.presents[1].at - r.presents[0].done : -1;
-        expect(shown && r.presents.size() == 2 && r.presents[0].least == -1 && r.presents[1].least == -1 &&
-                   r.presents[0].drawable == (__bridge void *)r.drawables[0] && gap > .017 && gap < .13 &&
-                   near(r.images[0].green, .65) && near(r.images[1].green, .25),
-               "plain presents: the real image 20 ms after the generated one at 25 fps");
-        printf("       (%.1f ms; the thread's timer is exact only in an app that is in front)\n", gap * 1e3);
-        keep = false;
-        auto a = frame({.late = 40}), b = frame({});
-        shown = wait(a) && wait(b);
-        r = collect(false);
-        a->standIn = b->standIn = nil;
-        keep = true;
-        double g1 = r.presents.size() == 4 ? r.presents[1].at - r.presents[0].done : -1,
-               g2 = r.presents.size() == 4 ? r.presents[3].at - r.presents[2].done : -1;
-        expect(shown && r.presents.size() == 4 && g1 >= 0 && g1 < .008 && g2 > .017 && g2 < .13,
-               "with BG3's next frame already queued the wait is skipped; the last one waits again");
-        printf("       (%.1f and %.1f ms)\n", g1 * 1e3, g2 * 1e3);
-        layer.displaySyncEnabled = YES;
-    }
-
     printf("-- pools, a resize, a layer that only takes draws\n");
     @autoreleasepool {
-        expect(p.standIns && p.standIns->set.allocationCount <= 2 && p.generated && p.generated->set.allocationCount <= 3 && p.copied > 30 && p.drawn == 0,
+        expect(p.standIns && p.standIns->made <= 2 && p.generated && p.generated->made <= 3 && p.copied > 30 &&
+                   p.drawn == 0,
                "all of that came from two stand-in textures and at most three for generated images, by copies");
-        printf("       (%lu and %lu textures, %llu copies)\n", p.standIns->set.allocationCount, p.generated->set.allocationCount, p.copied.load());
+        printf("       (%zu and %zu textures, %u copies)\n", p.standIns->made, p.generated->made, p.copied.load());
         std::weak_ptr<present::Pool> before = p.standIns;
         auto s = frame({.real = .15, .generated = .85, .late = 60, .resize = {800, 500}});
         bool shown = wait(s);
@@ -615,12 +592,11 @@ static void tests() {
 
     printf("-- leaving and entering Frame Generation; the Metal HUD\n");
     @autoreleasepool {
-        auto idle = [] {
-            for (int i = 0; i < 100 && p.running; i++) nap(5);
-            return !p.running;
-        };
         leaveGeneration();
-        expect(idle() && !p.standIns && !p.generated, "the box is unchecked: the thread ends by itself and the pools are freed");
+        nap(50);
+        leaveGeneration();
+        expect(!p.standIns && !p.generated && p.held.empty(),
+               "the box is unchecked: the pools and what the copies held are freed");
         int with = 0, n = 0;
         for (int i = 0; i < 12; i++) {
             Image x = ordinary(.5);
@@ -642,10 +618,8 @@ static void tests() {
             return n == 2 * (count - skip) && with == n;
         };
         generation = true;
-        expect(pairs(8, 2) && p.running,
-               "Frame Generation again, a new thread: the HUD is in every generated and every real image");
+        expect(pairs(8, 2), "Frame Generation again: the HUD is in every generated and every real image");
         leaveGeneration();
-        idle();
         with = n = 0;
         for (int i = 0; i < 6; i++) {
             Image x = ordinary(.5);
@@ -667,10 +641,9 @@ static void tests() {
     printf("-- the switch to Metal 3 while Frame Generation is on\n");
     @autoreleasepool {
         leaveGeneration();
-        for (int i = 0; i < 100 && p.running; i++) nap(5);
         buffering(2);
         generation = true;
-        present::p.gate.inFlight = 0; /* the made-up error above kept its slot */
+        expect(!p.gate.inFlight, "no slot was lost in all of that");
         for (int i = 0; i < 2; i++) {
             auto s = frame({});
             wait(s);
@@ -710,8 +683,10 @@ static void tests() {
         expect(last && r.images.size() == 1 && near(r.images[0].green, .45),
                "the stand-in that BG3 still held, drawn on Metal 3, is shown when its buffer is done");
         held = nil;
-        for (int i = 0; i < 100 && p.running; i++) nap(5);
-        expect(!p.running && !p.standIns && said.empty(), "then the thread has ended and the pools are gone");
+        @autoreleasepool {
+            [layer nextDrawable];
+        }
+        expect(!p.standIns && p.held.empty() && said.empty(), "then the pools are gone");
         Image x = metal3(.5);
         expect(near(x.green, .5) && layer.maximumDrawableCount == 3, "BG3's Metal 3 frames reach the layer as before us");
     }

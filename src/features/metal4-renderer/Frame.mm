@@ -127,7 +127,8 @@ bool handBack(void *r) { // false: not now
     queueSince = -1;
     ourDrawable = nullptr;
     id<MTLSharedEvent> e = handed;
-    // Metal 4 gives up a wait after 4 s, and a Metal 3 command buffer that waits fails after 5 (measured)
+    // Metal 4 gives up a wait 4 s after it was enqueued, without an error, and runs what is behind it; a Metal 3 command buffer
+    // fails 5 s after it began to wait (measured)
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4500 * NSEC_PER_MSEC), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0),
                    ^{
                      if (e.signaledValue < n) e.signaledValue = n;
@@ -323,10 +324,19 @@ void queueCommitting(id b) { // BG3 commits a stand-in. Its frame buffer: as com
         if (queueSince >= 0) queueSince++;
         if (frameOpen) {
             frameEnd();
-            fxPresent(b);
+            fxPresent();
             window.alone = false;
         }
     }
+}
+PresentStandIn *behind; // a frame BG3 drew, shown when the buffer that draws it is on the queue
+__unsafe_unretained id behindBuffer;
+double behindLeast;
+void queueCommitted(id b) {
+    if (!pthread_equal(pthread_self(), renderThread) || !behind || b != behindBuffer) return;
+    PresentStandIn *d = behind;
+    behind = nil;
+    [d submitGenerated:nil interval:0 minimum:behindLeast];
 }
 bool queuePresent(id b, id<MTLDrawable> d, double least) { // BG3 presents with a stand-in, in MetalRenderFrame::FlipBuffers
     if (ourDrawable == (__bridge void *)d) {
@@ -334,9 +344,9 @@ bool queuePresent(id b, id<MTLDrawable> d, double least) { // BG3 presents with 
         return true;
     } // a frame of ours: its image is on our queue already
     if (presentStandIn(d)) {
-        [(PresentStandIn *)d submitGenerated:nil afterBuffer:b interval:0 minimum:least];
+        behind = (id)d, behindBuffer = b, behindLeast = least;
         return true;
-    } // a frame BG3 drew, frame generation on: shown behind this buffer
+    } // a frame BG3 drew, Frame Generation on
     return false;
 } // a frame BG3 drew into the layer's drawable: the stand-in presents it with this buffer
 bool setup(void *renderer, id<MTLCommandBuffer> bg3) {
@@ -355,7 +365,7 @@ bool setup(void *renderer, id<MTLCommandBuffer> bg3) {
         if (!ready(lists[i], i)) return false;
     addKnown((__bridge void *)standIn, false);
     if (!fxSetup(device)) return false;
-    presentStart({queue, chosenGeneration, fatal});
+    presentStart({queue, &graniteLock(), chosenGeneration, fatal});
     auto *d = at<const void *>(at<const void *>(renderer, 0x2d40), 0);
     if (at<uint8_t>((void *)global(At::UnifiedMemory), 0))
         for (int i = 0; i < 4; i++) addKnown(at<void *>(d, 0x858 + 8 * i), false);
@@ -378,7 +388,8 @@ bool setup(void *renderer, id<MTLCommandBuffer> bg3) {
     }
     graniteStart({queue, fatal, waitForCommits});
     queueStart({queue, fatal, waitForCommits, &graniteLock(), queueCommitting, queuePresent,
-                [](const void *x, bool ordered) { return heldHere(x) || (ordered && granite::g.held.count((void *)x)); }});
+                [](const void *x, bool ordered) { return heldHere(x) || (ordered && granite::g.held.count((void *)x)); },
+                queueCommitted});
     return !error;
 }
 #ifndef BG3MFX_METAL4_TEST

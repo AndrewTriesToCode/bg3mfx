@@ -37,9 +37,11 @@ struct QueueHost {
                                    // handlers and signals
     bool (*present)(id buffer, id<MTLDrawable> drawable,
                     double least); // BG3 presents with it (least < 0: no time asked for). True: the host has seen to it
-    bool (*used)(const void *allocation, bool ordered) = nullptr;
-}; // whether the host's own work names it, or may. From any thread; ordered: the order lock is held, and all that was committed
-   // counts. Without it every upload waits
+    bool (*used)(const void *allocation, bool ordered) =
+        nullptr; // whether the host's own work names it, or may. From any thread; ordered: the order lock is held, and all that
+                 // was committed counts. Without it every upload waits
+    void (*committed)(id buffer) = nullptr; // the stand-in is on the queue, and no lock is held
+};
 // Sent by the host to a stand-in
 @protocol BqCalls
 @optional
@@ -738,6 +740,7 @@ static bool queueFind(intptr_t slide, void *renderer, bool untouched) {
     const bool again = committed;
     [self flush:true];
     if (!again && !committed) [self abandon];
+    if (!again && bq::g.host.committed) bq::g.host.committed(self);
     if (bq::g.given && committed) [bq::g.done waitUntilSignaledValue:number timeoutMS:bq::g.limitMs];
 } // begun before BG3 got its Metal 3 queue back: what follows it there does not wait for ours, so it is done when this returns
 // BG3 has three places for frames in flight, and only the handler of a frame's command buffer frees one: BeginFrame waits for it

@@ -1,4 +1,5 @@
 // The renderer's encoder, frame order and hand-over (Frame.mm) on made-up lists, views and frames.
+#include <thread>
 #include "FrameFixture.inc"
         { // BG3 enters character creation without the cluster buffer (compute buffer 6) that its cluster step reads, and the GPU
           // hangs on its own renderer. Here an empty slot 6 is a buffer of zeros.

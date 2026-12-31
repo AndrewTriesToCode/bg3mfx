@@ -89,7 +89,7 @@ void commitNow(id<MTLCommandBuffer> self, SEL c) {
         if (!frameOpen || !window.ours) graniteFinish();
         if (frameOpen) {
             frameEnd();
-            fxPresent(self);
+            fxPresent();
             if (window.alone) {
                 window.alone = false;
                 strayWork(self, false);

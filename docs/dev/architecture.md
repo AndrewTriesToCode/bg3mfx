@@ -86,9 +86,10 @@ checkbox set, and the older Temporal-only checkbox carries over.
 
 `metalfx/Presenter.h` presents. While the checkbox is on, `CAMetalLayer nextDrawable`
 gives BG3 stand-in drawables. The renderer composes the UI over the generated image as
-well as the real one. A thread takes real drawables, copies both images to them on a
-second Metal 4 queue, and shows them half a frame apart. The second queue is needed
-because a copy that waits for a drawable would hold up the next frame.
+well as the real one. Right after the frame's commit, the render thread takes real
+drawables, copies both images to them on the renderer's queue, and presents them with
+minimum durations half a frame apart. When no drawable is free, the render thread waits
+for one, as it does without Frame Generation.
 
 ### Presenting
 

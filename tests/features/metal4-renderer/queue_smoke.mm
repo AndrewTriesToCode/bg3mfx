@@ -130,7 +130,15 @@ static bool hostPresent(id b, id<MTLDrawable> d, double least) {
     presented++;
     return true;
 }
-static QueueHost host() { return {queue4, fatal, waitForCommits, &orderLock, hostCommitting, hostPresent}; }
+static std::atomic<uint32_t> toldCommitted{0}, toldEarly{0}; /* told while the buffer is not on the queue */
+static void hostCommitted(id b) {
+    std::lock_guard<std::mutex> hold(orderLock); /* as the presenter does: hangs if the commit still held it */
+    toldCommitted++;
+    toldEarly += !((BqBuffer *)b)->committed;
+}
+static QueueHost host() {
+    return {queue4, fatal, waitForCommits, &orderLock, hostCommitting, hostPresent, nullptr, hostCommitted};
+}
 
 // ---- BG3: the places that hold its queue, and what it does with it
 struct Game {
@@ -878,6 +886,7 @@ int main() {
           expect(error("taken twice"), "a second take is an error");
         });
         expect(quiet(), "no error in the whole run");
+        expect(toldCommitted == committing && !toldEarly, "the host hears of every commit once, when the buffer is on the queue");
         const int realCommits = onReal;
         size_t different = 0;
         for (size_t i = 0; i < std::min(r3.bytes.size(), r4.bytes.size()); i++) different += r3.bytes[i] != r4.bytes[i];
