@@ -9,15 +9,18 @@ game tests. Project rules for contributors and coding agents are in
 
 ```sh
 make                # runtime + bg3mfx launcher in build/bin/
-make test           # Metal pixel and renderer-hook regressions
+make -j8 test       # feature and renderer checks
+make test-present   # Frame Generation's presenting; shows a small window for about a minute
 make test-python    # launcher and development-helper checks
 make install PREFIX=/some/prefix   # what the Homebrew formula runs
 ```
 
-`make test` checks synthetic Spatial/Temporal output, frame generation hooks
-and renderer-hook behavior on Metal, using the runtime's test build
-(`build/bin/libBG3MetalFXTest.dylib`, the same runtime plus exports for the
-standalone tests). Synthetic results do not establish gameplay image quality or
+`make test` runs one small program for each feature, eight for the Metal 4 renderer
+(with Metal's API and shader validation), and one that loads the finished runtime
+outside the game. The programs compile the runtime's own source files; with
+`BG3MFX_METAL4_TEST` defined, stand-ins take the place of BG3's functions.
+`make test-present` can fail when its window is covered or off screen; run it again
+with the window visible. Synthetic results do not establish gameplay image quality or
 performance.
 
 ## Development launches
@@ -33,11 +36,11 @@ This injects the runtime library from `build/bin/`, skips the Larian launcher wi
 It enables no features unless you name them, so a live test exercises one at a
 time: `--feature power-mode`, repeatable, with any of `metal-hud`,
 `max-frame-rate`, `metalfx`, `improved-shadows`,
-`render-thread-optimizations`, `new-character-crash-fix`,
+`metal4-renderer`,
 `scripting-engine-improvements`, `script-fixes`, `power-mode`, `reduce-locking`, `ssao-blur-fix`,
-`improved-draw-distance`, `animation-optimizations` and `improved-display`. A feature brings the features it
-requires (custom-menu for the menu options, custom-render-stages for the shadow
-features). Shell `BG3MFX_FEATURE_*` variables are ignored. Run
+`improved-draw-distance`, `larger-texture-cache`, `faster-texture-streaming`, `reduce-dialog-pop-in`, `animation-optimizations` and `improved-display`. A feature brings the features it
+requires (custom-menu for the menu options, custom-render-stages for Improved Shadows,
+metal4-renderer for the graphics features). Shell `BG3MFX_FEATURE_*` variables are ignored. Run
 it from your own Terminal: a process without access to `~/Documents` starts BG3
 with a blank profile. To A/B a variant, build it to another path and set
 `BG3MFX_RUNTIME=/path/to/libBG3MetalFX.dylib`; read frame rates from
@@ -52,8 +55,7 @@ committing it. First check whether a GPU capture, Metal logging, the Metal HUD o
 CPU sampling already has the data.
 
 Failures go through `BG3MFXFail` in `src/common/Notice.h`: the system log
-(`com.bg3mfx`, category `failure`) and, with a title, the player's dialog; in the
-test build with `BG3MFX_TEST_ERRORS_STDERR=1`, stderr and no dialog. An enabled feature that is
+(`com.bg3mfx`, category `failure`) and, with a title, the player's dialog. An enabled feature that is
 skipped reports why the same way. To read them:
 
 ```sh
@@ -100,7 +102,9 @@ build/bin/bg3mfx --dry-run`.
    against the new executable. Add it to `BG3MFX_SUPPORTED_BUILDS` (newest
    first) and to `BG3MFXBuild::Builds` in `SupportedBuild.h`. If a layout or
    another shared value differs in the new build, move it into `Build`.
-   Revalidate each installer's guards and the native fixtures. Drop a build by
+   Revalidate each installer's guards and the native fixtures. For the Metal 4
+   renderer, also run the generator and check of `Waits.h` (in `build/`) on the new
+   executable: a wait that the table lacks is an error in the game. Drop a build by
    removing its file and entries. The player launcher, runtime, and Python
    helper consume this one manifest.
 2. Tag `vX.Y.Z` and push it.
@@ -118,7 +122,7 @@ build/bin/bg3mfx --dry-run`.
 ## Build files and retained evidence
 
 Compiled launchers, libraries, probes, and smoke executables live in
-`build/bin/`. The temporal quality regression writes under a dated `build/evidence/` folder. Existing files elsewhere under `build/`
+`build/bin/`. Existing files elsewhere under `build/`
 are treated as retained or historical data. Review them individually before any
 manual move; `make clean` removes only `build/bin/`, and the explicit
 `make clean-evidence` permanently deletes only `build/evidence/`. Neither command migrates or

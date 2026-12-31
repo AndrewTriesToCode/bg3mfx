@@ -35,21 +35,23 @@ def supported_builds():
 
 SUPPORTED_BUILDS = supported_builds()
 # The runtime enables only the features named here (BG3MFX_FEATURE_<NAME>=1),
-# with the features they require, so a live test exercises one at a time. The
+# with the features they require or want, so a live test exercises one at a time. The
 # player launcher enables all of them.
 FEATURES = (
     "metal-hud",
     "max-frame-rate",
+    "metal4-renderer",
     "metalfx",
     "improved-shadows",
-    "render-thread-optimizations",
-    "new-character-crash-fix",
     "scripting-engine-improvements",
     "script-fixes",
     "power-mode",
     "reduce-locking",
     "ssao-blur-fix",
     "improved-draw-distance",
+    "larger-texture-cache",
+    "faster-texture-streaming",
+    "reduce-dialog-pop-in",
     "animation-optimizations",
     "improved-display",
 )

@@ -3,7 +3,8 @@
 Technical name: `max-frame-rate`.
 
 Opt-in with `BG3MFX_FEATURE_MAX_FRAME_RATE=1` (the `bg3mfx` launcher sets it);
-requires custom-menu and metal-hooks.
+requires custom-menu and the [Metal 4 renderer](../metal4-renderer/README.md),
+which does the pacing.
 
 **Behavior.** Adds a Snap to Native FPS checkbox in Video options, under Max
 Frame Rate's on/off checkbox and above its slider. It is available only while
@@ -39,9 +40,8 @@ The choice persists (`BG3MFXSnapNativeFPS`). Ticked, it does two things:
   exactly one away also counts as an arrow step. BG3 applies the slider every
   UI frame while it is dragged, so the slider snaps during the drag. Ticking
   the box snaps the current cap.
-- **Paces presents to the cap.** BG3's final
-  `presentDrawable:afterMinimumDuration:` uses a different minimum from
-  BG3's 1/(refresh rate + 1), where the rate is the lowest the screen can
+- **Paces presents to the cap.** The renderer keeps each image on screen for a
+  different minimum time from BG3's 1/(refresh rate + 1), where the rate is the lowest the screen can
   show that is at least the cap (the cap itself once snapped):
   - At the screen's highest rate (120 on ProMotion), 0: the screen paces
     presents itself.
@@ -61,9 +61,9 @@ The choice persists (`BG3MFXSnapNativeFPS`). Ticked, it does two things:
   the two images (40 fps on ProMotion: two images three steps apart, 80 shown
   per second).
 
-An unsnapped cap could not be shown evenly anyway: BG3's limiter at 65 fps
-missed the 12.5 ms step every frame and settled at 60, so pacing is offered
-only together with snapping.
+A cap that the screen can't show evenly gains nothing from pacing: BG3's limiter at 65 fps
+missed the 12.5 ms step every frame and settled at 60. BG3's limiter paces
+those.
 
 **Implementation.** BG3's cap is a tick box (id 0x53, BG3's settings +0x5b)
 and a slider (id 0x54, settings +0x5c); both are found by id among the
@@ -79,15 +79,17 @@ the last one shown, to tell an arrow step from a drag) on the item
 calling BG3's. It wraps the tick box's callback to refresh the checkbox.
 Both wraps are reinstalled each time the menu is built.
 
-The pacing reads the cap and its toggle from BG3's live settings on the
-render thread, as a metal-hooks present-duration filter
-(`BG3MFXMetalHooksFilterPresentDuration`, only for `afterMinimumDuration:`,
-not `atTime:`). custom-menu's borderless refresh repair filters the duration
-first. The screen's `minimumRefreshInterval`, `maximumRefreshInterval` and
-`displayUpdateGranularity` come from `src/common/ScreenTiming`, refreshed
-when screens or the game window's screen change. If the cap's items are not
-found, the checkbox stays at the end of Video options and a menu problem is
-shown.
+The pacing is the renderer's ([`Pacing.h`](../metal4-renderer/Pacing.h)), which
+reads the checkbox for each image (`BG3MFXRendererUseSnap`) and the cap from BG3's
+live settings. The menu uses the same file's rules for the slider. The screen's
+`minimumRefreshInterval`, `maximumRefreshInterval` and `displayUpdateGranularity`
+come from `src/common/ScreenTiming`, refreshed when screens or the game window's
+screen change. If the cap's items are not found, the checkbox stays at the end of
+Video options and a menu problem is shown.
+
+Without Snap, the renderer already paces a cap that the screen shows evenly the
+same way. After an error of the renderer there is no snapping or pacing until the
+next launch; the saved choice stays.
 
 **Improvement.** Not measured yet; Snap is expected to even out frame pacing
 when the cap is below the refresh rate.

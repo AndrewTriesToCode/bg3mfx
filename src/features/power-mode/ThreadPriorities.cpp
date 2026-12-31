@@ -42,8 +42,9 @@ void updateWorkers() {
 }
 
 // Whether to change this thread: one of BG3's others, by name. Not the workers,
-// which report themselves, and not audio, network or system threads, some of
-// which have no name.
+// which report themselves. Texture streaming and file I/O keep their priority, so
+// that textures do not arrive late. So do audio, network and system threads, some
+// of which have no name.
 bool ecoThread(thread_act_t thread, bool low) {
     static const mach_port_t mainThread = pthread_mach_thread_np(pthread_main_thread_np());
     thread_extended_info_data_t info;
@@ -53,7 +54,7 @@ bool ecoThread(thread_act_t thread, bool low) {
     // read the thread's own memory: it could be ending.
     if (low && info.pth_priority <= LowPriority) return false;
     if (thread == mainThread) return true;
-    for (const char *name : {"GameThread", "ServerWorker thread", "WorkerThreadScheduler", "TextureStreamerThread", "Async I/O Processor"})
+    for (const char *name : {"GameThread", "ServerWorker thread", "WorkerThreadScheduler"})
         if (!strncmp(info.pth_name, name, sizeof info.pth_name)) return true;
     return false;
 }

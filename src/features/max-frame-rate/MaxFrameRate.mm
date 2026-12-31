@@ -1,58 +1,25 @@
+// The max-frame-rate feature: Snap to Native FPS, a checkbox under Max Frame
+// Rate's own and above its slider, available while the cap is on. It keeps the
+// slider on rates the screen shows evenly. The renderer reads it for each image
+// and paces to it (metal4-renderer/Pacing.h).
 #include "common/Feature.h"
 #import "features/custom-menu/CustomMenu.h"
-#import "features/metal-hooks/MetalHooks.h"
 #import "common/native/SupportedBuild.h"
 #import "common/ScreenTiming.h"
 #import <Foundation/Foundation.h>
-#include <algorithm>
+#include "features/metal4-renderer/Pacing.h"
+#include "features/metal4-renderer/Renderer.h"
 #include <atomic>
-#include <cmath>
-#include <cstring>
 #include <string>
-
-// The max-frame-rate feature: a checkbox under the Max Frame Rate tick box
-// and above its slider, available while the cap is on. Snap to Native FPS
-// does two things:
-// - keeps the slider on rates the screen paces evenly, to the nearest (the
-//   arrows step to the next): the divisors of its native refresh rates, down
-//   to 30 (120, 80, 60, 48, 40, 30 on ProMotion; 60, 30 on a fixed 60 Hz
-//   screen);
-// - paces presents to the cap: BG3 presents each frame no sooner than
-//   1/(refresh rate + 1) after the last; that minimum becomes 0 at the
-//   screen's highest rate and 1/rate - half a screen step below it, with the
-//   rate the lowest the screen can show that is at least the cap (the cap
-//   itself once snapped).
-
 namespace {
-// BG3's cap: a tick box (0x53) for on/off and a slider (0x54) for the rate.
-constexpr uint16_t snapID = 0x7f07, frameCapToggleID = 0x53, frameCapID = 0x54;
+constexpr uint16_t snapID = 0x7f07, frameCapToggleID = 0x53, frameCapID = 0x54; // the last two are BG3's
 NSString *const snapPreference = @"BG3MFXSnapNativeFPS";
 std::atomic<bool> snapChecked{false};
-BG3MFXMenuCallback capToggleChanged, capChanged;  // BG3's own
+BG3MFXMenuCallback capToggleChanged, capChanged; // BG3's own
 uintptr_t settingsGlobal;
-
-template<class T> T read(const void *p, size_t offset) {
-    T value; memcpy(&value, static_cast<const char *>(p) + offset, sizeof value); return value;
-}
-// BG3's live Video settings: the frame cap's toggle and frames per second.
-// Zero when the cap is off.
-uint16_t activeFrameCap() {
-    namespace Temporal = BG3MFXBuild::Temporal::Layout;
-    const void *settings = *reinterpret_cast<void *const *>(settingsGlobal);
-    if (!settings || !read<uint8_t>(settings, Temporal::SettingsFrameCapEnabled)) return 0;
-    return read<uint16_t>(settings, Temporal::SettingsFrameCap);
-}
-// The lowest rate the screen shows that is at least `cap`: its longest
-// interval no longer than 1/cap. `cap` itself when the screen is unknown.
-double displayRate(uint16_t cap) {
-    BG3MFXScreenTiming screen = BG3MFXScreenTimingCurrent();
-    double minimum = screen.minimumInterval, maximum = screen.maximumInterval, step = screen.granularity;
-    if (minimum <= 0 || step <= 0) return cap;
-    double interval = 1.0 / cap;
-    if (interval <= minimum) return 1.0 / minimum;
-    double steps = std::floor((interval - minimum) / step + 1e-6);
-    interval = std::min(minimum + steps * step, std::max(maximum, minimum));
-    return 1.0 / interval;
+bool capSaved() { // in BG3's settings, when its tick box is not found
+    const char *settings = *reinterpret_cast<const char *const *>(settingsGlobal);
+    return settings && settings[BG3MFXBuild::Temporal::Layout::SettingsFrameCapEnabled];
 }
 // Item ids are unique only per type: the cap's items are not combos.
 void *findCapItem(void *manager, uint16_t id) {
@@ -67,80 +34,13 @@ size_t indexOf(void *manager, void *item) {
         if (BG3MFXMenuItem(manager, i) == item) return i;
     return SIZE_MAX;
 }
-// The slider's range (AddSliderOption's 10 and 240).
-constexpr int lowestCap = 10, highestCap = 240;
-// The lowest rate Snap uses (the screen's refresh rate, if lower).
-constexpr int lowestNative = 30;
-// Whether the screen shows `rate` natively: no faster than the screen, its
-// interval a whole number of the screen's update steps (the refresh interval
-// on a fixed-rate screen, and on a variable one without steps), so the rates
-// that divide the native refresh rates, down to lowestNative. Every rate from
-// lowestNative when the screen is unknown.
-bool nativeRate(int rate) {
-    BG3MFXScreenTiming screen = BG3MFXScreenTimingCurrent();
-    double minimum = screen.minimumInterval, step = screen.granularity;
-    double interval = 1.0 / rate;
-    if (rate < lowestNative && !(minimum > 0 && std::fabs(interval - minimum) < 1e-6)) return false;
-    if (step <= 0) step = minimum;
-    if (step <= 0) return true;
-    double steps = interval / step;
-    return interval >= minimum - 1e-6 && std::fabs(steps - std::round(steps)) < 1e-3;
-}
-// The native rate closest to `value` (the lower on a tie).
-float nearestRate(float value) {
-    int best = 0;
-    for (int rate = lowestCap; rate <= highestCap; ++rate)
-        if (nativeRate(rate) && (!best || std::fabs(rate - value) < std::fabs(best - value))) best = rate;
-    return best ? best : value;
-}
-// The next native rate above (`direction` 1) or below (-1) `value`, or
-// `value` at the end of the range.
-float nextRate(float value, int direction) {
-    for (int rate = int(std::lround(value)) + direction; rate >= lowestCap && rate <= highestCap; rate += direction)
-        if (nativeRate(rate)) return rate;
-    return value;
-}
-// BG3's refresh rate setting as an interval, 0 when unset.
-double settingsRefreshInterval() {
-    namespace Temporal = BG3MFXBuild::Temporal::Layout;
-    const void *settings = *reinterpret_cast<void *const *>(settingsGlobal);
-    if (!settings) return 0;
-    int32_t numerator = read<int32_t>(settings, Temporal::SettingsRefreshNumerator);
-    int32_t denominator = read<int32_t>(settings, Temporal::SettingsRefreshDenominator);
-    return numerator > 0 && denominator > 0 ? double(denominator) / numerator : 0;
-}
-// Snap paces presents to the cap: no minimum at the screen's highest rate,
-// where the screen itself paces, and below it 1/rate less half the screen's
-// update step (its refresh interval when it has no steps), halfway between
-// the rate and the next faster one. While the screen is unknown, BG3's
-// refresh rate setting stands in for its refresh interval and step; BG3's
-// duration when that is unset too. BG3's saved cap is unchanged.
-double presentDuration(double duration) {
-    uint16_t cap = activeFrameCap();
-    if (!cap || !snapChecked.load(std::memory_order_relaxed)) return duration;
-    BG3MFXScreenTiming screen = BG3MFXScreenTimingCurrent();
-    double minimum = screen.minimumInterval, step = screen.granularity > 0 ? screen.granularity : minimum;
-    if (minimum <= 0) minimum = step = settingsRefreshInterval();
-    if (minimum <= 0) return duration;
-    double interval = 1.0 / displayRate(cap);
-    if (interval <= minimum + 1e-6) return 0;
-    return interval - step / 2;
-}
-// The rate Snap last showed on the slider, NAN before it showed one.
-float shownRate = NAN;
-// Shows the snapped rate on the slider before BG3 reads it: BG3 applies the
-// slider's value (item +0xb8) after its callback, every UI frame of a drag.
-// A change of exactly one from the rate shown, as the slider's arrows (and
-// keys) make, moves to the next native rate that way; anything else (a drag)
-// snaps to the nearest.
+float shownRate = NAN; // the rate Snap last showed on the slider
+// Shows the snapped rate before BG3 reads it: BG3 applies the slider's value after its callback, every UI frame of a drag.
 void snapCap(void *slider) {
     if (!snapChecked || !slider) return;
-    float value = BG3MFXMenuSliderValue(slider), snapped;
-    float change = std::isnan(shownRate) ? 0 : value - shownRate;
-    if (std::fabs(std::fabs(change) - 1) < 1e-4) snapped = nextRate(shownRate, change > 0 ? 1 : -1);
-    else snapped = nearestRate(value);
-    shownRate = snapped;
-    if (snapped != value) BG3MFXMenuShowSliderValue(slider, snapped);
+    const float value = BG3MFXMenuSliderValue(slider);
+    shownRate = Pacing::snapped(value, shownRate, BG3MFXScreenTimingCurrent());
+    if (shownRate != value) BG3MFXMenuShowSliderValue(slider, shownRate);
 }
 void sliderChanged(void *storage, const void *item) {
     snapCap(const_cast<void *>(item));
@@ -148,7 +48,7 @@ void sliderChanged(void *storage, const void *item) {
 }
 bool capOn(void *manager) {
     void *toggle = findCapItem(manager, frameCapToggleID);
-    return toggle ? BG3MFXMenuTickBoxValue(toggle) : activeFrameCap() != 0;
+    return toggle ? BG3MFXMenuTickBoxValue(toggle) : capSaved();
 }
 void refreshEnabled(void *manager) {
     bool on = capOn(manager);
@@ -185,32 +85,42 @@ void *addUnderCapToggle(void *manager, size_t offset, uint16_t id, const char *n
                         const char *descriptionHandle, const char *descriptionText, bool value, BG3MFXMenuCallback changed) {
     BG3MFXMenuText name, description;
     std::string label = std::string(labelIndent) + nameText;
-    if (!BG3MFXMenuMakeText(name, nameHandle, label.c_str()) || !BG3MFXMenuMakeText(description, descriptionHandle, descriptionText)) {
-        BG3MFXMenuDestroyText(name); BG3MFXMenuDestroyText(description);
+    if (!BG3MFXMenuMakeText(name, nameHandle, label.c_str()) ||
+        !BG3MFXMenuMakeText(description, descriptionHandle, descriptionText)) {
+        BG3MFXMenuDestroyText(name);
+        BG3MFXMenuDestroyText(description);
         BG3MFXMenuProblem([NSString stringWithFormat:@"Could not register the %s text.", nameText]);
         return nullptr;
     }
     void *box = BG3MFXMenuAddTickBox(manager, id, name, description, value, changed);
-    BG3MFXMenuDestroyText(name); BG3MFXMenuDestroyText(description);
-    if (!box) { BG3MFXMenuProblem([NSString stringWithFormat:@"Could not add the %s option.", nameText]); return nullptr; }
+    BG3MFXMenuDestroyText(name);
+    BG3MFXMenuDestroyText(description);
+    if (!box) {
+        BG3MFXMenuProblem([NSString stringWithFormat:@"Could not add the %s option.", nameText]);
+        return nullptr;
+    }
     size_t count = BG3MFXMenuItemCount(manager), toggle = indexOf(manager, findCapItem(manager, frameCapToggleID));
     size_t slider = indexOf(manager, findCapItem(manager, frameCapID));
     size_t index = toggle != SIZE_MAX ? toggle + 1 + offset : slider != SIZE_MAX ? slider + offset : SIZE_MAX;
     if (index == SIZE_MAX || !count || BG3MFXMenuItem(manager, count - 1) != box)
-        BG3MFXMenuProblem([NSString stringWithFormat:@"Could not find Max Frame Rate; %s is at the end of Video options.", nameText]);
-    else BG3MFXMenuMoveLast(manager, index);
+        BG3MFXMenuProblem(
+            [NSString stringWithFormat:@"Could not find Max Frame Rate; %s is at the end of Video options.", nameText]);
+    else
+        BG3MFXMenuMoveLast(manager, index);
     return box;
 }
 void menuBuilt(void *manager) {
+    if (BG3MFXRendererStopped()) return;
     // Under the cap's tick box, above its slider.
-    addUnderCapToggle(manager, 0, snapID, "h00000000g0000g0000g0000g00000000f019", "Snap to Native FPS",
-                "h00000000g0000g0000g0000g00000000f01a",
-                "Keeps Max Frame Rate on rates the display shows evenly and paces frames to it. Available while Max Frame Rate is on.",
-                snapChecked.load(), snapChanged);
+    addUnderCapToggle(
+        manager, 0, snapID, "h00000000g0000g0000g0000g00000000f019", "Snap to Native FPS",
+        "h00000000g0000g0000g0000g00000000f01a",
+        "Keeps Max Frame Rate on rates the display shows evenly and paces frames to it. Available while Max Frame Rate is on.",
+        snapChecked.load(), snapChanged);
     // BG3's cap items are rebuilt with the menu: wrap their callbacks again.
     shownRate = NAN;
     if (void *slider = findCapItem(manager, frameCapID)) {
-        if (snapChecked) shownRate = nearestRate(BG3MFXMenuSliderValue(slider));
+        if (snapChecked) shownRate = Pacing::nearest(BG3MFXMenuSliderValue(slider), BG3MFXScreenTimingCurrent());
         if (BG3MFXMenuSelectionCallback(slider) != sliderChanged) capChanged = BG3MFXMenuSelectionCallback(slider);
         BG3MFXMenuSetSelectionCallback(slider, sliderChanged);
     }
@@ -220,15 +130,20 @@ void menuBuilt(void *manager) {
     }
     refreshEnabled(manager);
 }
-BOOL installMaxFrameRate(const BG3MFXFeatureContext &context, NSError **) {
+bool snapOn() { return snapChecked.load(std::memory_order_relaxed); }
+bool release() { // the saved choice stays
+    snapChecked.store(false);
+    return true;
+}
+BOOL install(const BG3MFXFeatureContext &context, NSError **) {
     snapChecked.store([NSUserDefaults.standardUserDefaults boolForKey:snapPreference]);
     settingsGlobal = BG3MFXBuild::Active().Temporal.Settings + context.slide;
-    if (!BG3MFXMetalHooksFilterPresentDuration(presentDuration)) return NO;
+    BG3MFXRendererUseSnap(snapOn);
+    BG3MFXRendererOnRelease(release);
     BG3MFXMenuOnBuilt(menuBuilt);
     BG3MFXMenuWrapApplyCombo(applyCombo);
-    BG3MFXScreenTimingStart();
     return YES;
 }
-const char *const maxFrameRateRequires[] = {"custom-menu", "metal-hooks", nullptr};
+const char *const maxFrameRateRequires[] = {"custom-menu", "metal4-renderer", nullptr};
 }
-BG3MFX_FEATURE(maxFrameRate, {"max-frame-rate", maxFrameRateRequires, true, installMaxFrameRate, nullptr});
+BG3MFX_FEATURE(maxFrameRate, {"max-frame-rate", maxFrameRateRequires, true, install, nullptr});

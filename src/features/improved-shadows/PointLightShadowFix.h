@@ -1,7 +1,6 @@
 #pragma once
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
-#import "features/metal-hooks/MetalHooks.h"
 
 // Improved shadows' point-light fix: keeps each tetrahedron face of a point light's shadow views to its own
 // triangle of the light's atlas tile. See README.md.
@@ -21,7 +20,7 @@ struct BG3MFXShadowCamera {
     float view[16], projection[16], offsetViewProjection[16];
     float nearPlane, farPlane, padding[2];
     float cameraWorldPos[3];
-    int32_t tetrahedronFaceIndex;  // 0-3 for a point light's face, -1 otherwise
+    int32_t tetrahedronFaceIndex; // 0-3 for a point light's face, -1 otherwise
 };
 static_assert(sizeof(BG3MFXShadowCamera) == 224, "BG3's _PerCamera is 224 bytes");
 constexpr NSUInteger BG3MFXShadowCameraIndex = 11;
@@ -32,7 +31,9 @@ constexpr NSUInteger BG3MFXShadowTileIndex = 30;
 // A point light's tile in the shadow depth target, and the side of the region
 // each face is drawn into instead (the tile's size, or a power-of-two
 // fraction of it when two tiles don't fit in the target).
-struct BG3MFXShadowTile { uint32_t x, y, size, region; };
+struct BG3MFXShadowTile {
+    uint32_t x, y, size, region;
+};
 
 // The tile a face viewport belongs to, if it is one of BG3's half-tile face
 // viewports with the tile at whole-pixel coordinates, and whose faces fit in
@@ -77,15 +78,5 @@ fragment float LinearizeDepthTetrahedron(float4 position [[position]],
 }
 )METAL";
 
-// A depth-only pipeline into a Depth32Float target (BG3's shadow casters,
-// with or without a fragment function).
-bool BG3MFXShadowCasterPipeline(MTLRenderPipelineDescriptor *desc);
-// BG3's atlas LinearizeDepth (its main-depth twin writes R32Float).
-bool BG3MFXShadowAtlasPipeline(MTLRenderPipelineDescriptor *desc);
-// The compositing clone of BG3's atlas LinearizeDepth pipeline, made with
-// `create` (the original pipeline constructor, which returns +1). nil, with
-// `error`, if the shader or pipeline cannot be built.
-id<MTLRenderPipelineState> BG3MFXPointLightShadowPipeline(id<MTLDevice> device, MTLRenderPipelineDescriptor *desc,
-                                                          BG3MFXCreateRenderPipeline create, NSError **error);
-// Takes metal-hooks' draw replacement and reads each encoder's source/lifetime.
+// Registers with the Metal 4 renderer (Renderer.h).
 BOOL BG3MFXInstallPointLightShadowFix(NSError **error);

@@ -11,8 +11,9 @@
 ## Repository layout
 
 - `src/features/<feature>/` contains each feature's runtime code, including
-  infrastructure features such as metal-hooks; every feature registers with
-  root. Keep shared MetalFX/GPU utilities in `src/common/`.
+  infrastructure features such as metal4-renderer; every feature registers with
+  root. Graphics features depend on metal4-renderer through its `Renderer.h`, never
+  the other way around. Keep code that several features share in `src/common/`.
 - `src/launcher/` contains the Homebrew-installed player launcher.
 - `tests/features/`, `tests/integration/`, `tests/common/`, and
   `tests/launcher/` follow the code boundaries. `tools/analysis/`, `tools/launch/`,
@@ -35,8 +36,9 @@
 - Never push commits upstream without first checkign with the user.
 - Never edit README.md without first checking with the user.
 - Use available skills and capabilities such as gpucapture and gputrace.
-- `make` builds the runtime and the `bg3mfx` launcher. `make test` runs
-  Metal pixel and renderer-hook regressions on the runtime's test build. `make test-python` checks the player launcher and the development
+- `make` builds the runtime and the `bg3mfx` launcher. `make -j8 test` runs
+  the feature and renderer checks, and `make test-present` Frame Generation's
+  presenting, in a small window. `make test-python` checks the player launcher and the development
   launch helper. Keep synthetic, offscreen, and displayed results
   distinct in reports.
 - `make clean` removes only `build/bin/`; `make clean-evidence` removes only
@@ -80,6 +82,24 @@
   `ps -o nice -p <PID>` is 0 like a user-launched app such as Finder. The only
   expected penalties are overheads we chose for diagnostics, such as
   `MTL_CAPTURE_ENABLED=1` for a GPU capture.
+- BG3 caps itself at 30 fps whenever it is not the front app. The cap is
+  hard-coded, with no setting. Turn it off for tests after each launch, so that
+  results do not depend on which app is in front. This changes only the running
+  process, and lasts until the game quits:
+
+  ```sh
+  lldb --batch -p "$(pgrep -f "MacOS/Baldur's Gate 3" | head -1)" \
+    -o 'expr -- (void)((*(unsigned char **)&Global)[0xf] = 0)' \
+    -o 'expr -- (void)(*(unsigned short *)(*(unsigned char **)&_ZN7BaseApp13s_AppInstanceE + 0x146) = *(unsigned short *)(*(unsigned char **)&_ZN7BaseApp13s_AppInstanceE + 0x144))' \
+    -o 'expr -- (void)(*(long *)(*(unsigned char **)&_ZN7BaseApp13s_AppInstanceE + 0xd0) = 0)' \
+    -o detach
+  ```
+
+  The first line clears BG3's own switch for the cap. The other two lift a cap
+  already in force, and also clear the game's own frame limit until its next
+  focus or video settings change. Offsets are checked on 4.1.1.7854485 only. In
+  the background macOS may still composite the game and turn Game Mode off, so
+  compare only runs made in the same state, as shown by the Metal HUD.
 
 ## Local installation
 

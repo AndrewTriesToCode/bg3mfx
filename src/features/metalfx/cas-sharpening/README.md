@@ -22,7 +22,7 @@ REA decompile of the same function). [`CASSharpening.mm`](CASSharpening.mm)
 hooks it at its second instruction (an entry hook through the `CASRendering`
 island) and writes the byte as
 `BG3MFXCASRenders(casEnabled, type, mode)`: the same rule, also true while MetalFX
-Spatial or Temporal is selected (and not failed back to FSR).
+Spatial or Temporal is selected (and the renderer has not failed).
 
 The menu dims the CAS tick box and slider for the upscaling types 1 to 3.
 [`MetalFXOptions.mm`](../MetalFXOptions.mm) keeps them available (the slider
@@ -71,12 +71,11 @@ sharpened, with seams that moved with the quality preset (issue 19). Live, at
 At BG3's CAS dispatch, when the mask is smaller than an eighth of the output,
 the renderer resamples it (nearest) to that size, binds a copy of the Viewport
 block with the half-resolution bounds scaled to match, issues BG3's dispatch,
-and restores BG3's mask and Viewport bindings. metal-hooks records compute
-constant bindings for the watched slots, as it does for the render stages, so
-the renderer can read the block.
+and restores BG3's mask and Viewport bindings.
 
 With Frame Generation the renderer already carries the scene's depth and motion
-through BG3's CAS dispatch by name (`MetalFXRenderer.mm`), as it did with Off.
+through BG3's CAS dispatch by name ([`Passes.h`](../../metal4-renderer/metalfx/Passes.h)),
+as it did with Off.
 
 If the hook cannot install, metalfx reports it through `BG3MFXFail` and carries
 on, with CAS off with MetalFX as before.

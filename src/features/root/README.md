@@ -16,18 +16,19 @@ Before BG3's `main`, root:
    section;
 3. enables a feature when `BG3MFX_FEATURE_<NAME>=1` is set while
    `BG3MFX_ENABLE=1` (the name in upper case, `-` as `_`), or when an enabled
-   feature requires it; nothing is enabled unless requested. An
+   feature requires or wants it; nothing is enabled unless requested. An
    explicit `BG3MFX_FEATURE_<NAME>=0` keeps a feature off even then, and the
    features that require it are skipped: the player launcher sets every flag
    to 1, so a player's 0 must win;
-4. installs the enabled features, each after everything it requires, ties
+4. installs the enabled features, each after everything it requires or wants, ties
    in name order;
 5. activates them in the same order, once every feature has installed.
 
 A feature that patches the executable (`native`) installs only on the
 supported build. A feature whose requirement did not install or activate is
 skipped, as are features with an unknown requirement or in a requirement
-cycle. Each skip is reported through `BG3MFXFail`. On an unsupported BG3 build with a native
+cycle. A feature that only *wants* another is installed even when that one is off
+or failed. Each skip is reported through `BG3MFXFail`. On an unsupported BG3 build with a native
 feature enabled, root shows one notice; the game continues without bg3mfx's
 features.
 
@@ -42,5 +43,5 @@ None by itself: it only orders the installs.
 
 `tests/features/root/root_smoke.mm` runs root's resolution on stand-in
 features: flags and the runtime switch, requirements enabled and
-installed first, installs before activations, and native, install,
+installed first, installs before activations, wanted features, and native, install,
 activation, cycle and unknown-requirement skips.

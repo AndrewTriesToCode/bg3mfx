@@ -28,307 +28,106 @@ Spatial keeps the native anti-aliasing option enabled unless Frame Generation is
 on. While Temporal or Frame Generation is on, the menu selects the Anti-Aliasing
 entry labelled "TAA" through its own callback, dims the control, and saves the
 player's previous choice (`BG3MFXSavedAntiAliasing`) to restore when neither is
-on. Temporal keeps BG3's TAA
-input production but skips the TAA draw only on exact targets previously seen
-feeding the upscaling stage. Inventory and other auxiliary views retain native
-TAA. A newly discovered upscaled target keeps native AA for its discovery frame;
-Temporal history is reset before and after that frame so its filtered input is
-not accumulated with later raw jittered inputs. Weak target identities avoid
-retaining obsolete textures or matching a recycled address. Its output is
-written where the game's upscaling result is expected, and the separate AA
-control is disabled while Temporal is selected.
+on. Other views, such as the inventory, keep BG3's TAA.
 
 ## Renderer flow
 
-`MetalHooks.mm` (metal-hooks) contains the Metal interception layer used by both
-runtime builds; `MetalFXRenderer.mm` (metalfx's renderer) does the MetalFX work
-from its extension points. It
-tracks each command buffer's selected mode and associates exact BG3 textures
-through TAA, post-processing, and the native FSR stage. Unknown or mismatched
-resources fail closed instead of guessing from dimensions. Native FSR and RCAS
-dispatches are skipped only for an active MetalFX mode. Off and FSR retain
-BG3's callbacks and native rendering.
+The [Metal 4 renderer](../../src/features/metal4-renderer/README.md) draws every
+frame. BG3's workers record command lists as in the stock game. The renderer encodes
+each list into Metal 4 command buffers on a worker, and the render thread commits
+them in BG3's order to one Metal 4 queue. BG3's own Metal 3 queue, and that of its
+texture streaming library Granite, are replaced by stand-ins that encode to the same
+queue. Dependencies come from a table (`Waits.h`) generated from BG3's executable and
+shaders. Its README describes the parts, the rules and the measurements.
 
-`SpatialUpscaler.mm` copies BG3's linear HDR scene color from RG11B10Float into
-RGBA16Float, runs MetalFX Spatial in HDR mode, and copies the result into BG3's
-FSR output target. The input is after bloom and color grading but before
-`FSR_Tonemap`; BG3's tone mapping and UI composition remain downstream.
-Spatial needs only this color image, not TAA. With TAA on, the chain is seeded
-at BG3's TAA output as described below. With SMAA or no anti-aliasing there is
-no TAA pass, so an untagged `FSR_Tonemap` input (RG11B10Float, the same size as
-its output) seeds the chain there. A live trace with SMAA (October 19) showed
-SMAA, bloom and color grading writing that input; before this seeding, every
-SMAA frame fell back to native FSR.
+Features depend on the renderer, never the other way around. They register through
+`Renderer.h`: other versions of BG3's pipelines, changes to single draws, what MetalFX
+should do, and a function that puts back what they changed in BG3.
 
-While Spatial or Temporal is selected and has not failed, BG3's `FSR_Tonemap`
-draw is skipped: MetalFX reads its input, and its output feeds only FSR (it is
-FSR 1's reversible `rgb / (1 + max(rgb))` normalization, undone by RCAS). BG3
-gives that draw its own render pass, loading nothing (DontCare) and storing its
-one color target (October 21 Temporal capture). The pass itself stays, since BG3
-caches encoder state it believes it has set and only resets that cache when it
-ends a real encoder (a nil encoder would leave it stale), but a pass into a
-target a skipped draw has written starts with an Unknown store action that
-`endEncoding` resolves: DontCare when the FSR_Tonemap draw was skipped and
-nothing else drew or bound another pipeline, Store otherwise. Whether a frame
-falls back to native FSR (size settling, mismatched resources) is known only at
-the FSR dispatch, after that pass has ended, so at a fallback dispatch
-`MetalFXRenderer.mm` first runs its own compute kernel with the same normalization from the
-skipped draw's source into its target inside BG3's compute encoder, then
-restores BG3's FSR pipeline and textures. BG3's draw cannot run there: a render
-pass cannot open inside the active compute encoder.
+### MetalFX
 
-`MetalFXRenderer.mm` captures HDR scene color, device depth, motion, camera constants, and
-BG3's original jitter at the TAA stage. It copies current color into the skipped
-TAA output and tracks that color through native bloom, color grading, and outline
-passes. `TemporalUpscaler.mm` receives the final tracked HDR color before
-`FSR_Tonemap`, alongside the earlier scene inputs. MetalFX reads BG3's
-RG11B10Float color, Depth32Float_Stencil8 depth and RG16Float motion in place
-and writes straight into BG3's final upscaler target when that target has the
-usage MetalFX requires (BG3's does); otherwise it writes a pooled output that is
-copied into the target. The current motion scale is −1, −1 and depth is reversed, based
-on inspected BG3 shader conventions. History is reset when the selected scaling
-mode changes or input resources become invalid. `TemporalJitter.mm` substitutes
-Halton (2,3) samples at three guarded native loads: projection, camera constants,
-and velocity history. Only Temporal views with an enabled native FSR stage use
-14/18/24/32 phases for Ultra Quality/Quality/Balanced/Performance, and
-ceil(8 / area) phases (8-128) for Ultra Performance. A frame-local
-choice keeps all three consumers consistent during settings changes. BG3's
-previous projection/jitter storage remains responsible for motion compensation;
-the shared eight-sample table is unchanged for other views and modes.
-`BG3MFXApplyTemporalJitter` converts BG3's sample displacement to MetalFX's
-image displacement: X is negated and Y retains the native Y-up sign. The old
-adapter supplied the opposite displacement in both framebuffer axes, preventing
-correct temporal reconstruction. The analytic reconstruction test and captured
-depth registration establish this conversion.
+`metalfx/Passes.h` recognizes BG3's passes by shader name as their lists are encoded.
+`metalfx/Encoding.h` then follows the main view's image from TAA through bloom, color
+grading and tone mapping. It does the following on the renderer's queue:
 
-Spatial and Temporal require Metal 4 MetalFX and use `MTL4FXSpatialScaler` and
-`MTL4FXTemporalScaler`. Initialization checks `supportsMetal4FX:` and reports
-a feature failure if unsupported. A dedicated Metal 4 queue waits on
-an event signaled after BG3 produces the scaler inputs, then signals another
-event that BG3's original Metal 3 buffer waits on before consuming the output.
-The Metal 4 work is recorded during BG3's encoding but submitted from the
-`commit` hook, after BG3 commits that buffer: a queue-level wait has no
-per-command-buffer form, so work submitted earlier would hold the whole Metal 4
-queue on a buffer BG3 had not committed yet, or never would. A buffer BG3 drops
-uncommitted is detected when it is destroyed or recycled, or when a later one
-commits (BG3 commits in order). Its Metal 4 work runs without the wait, because
-the MetalFX scaler stalls its next submission if any encoded buffer never runs.
-An abandoned later buffer stays behind earlier live submissions. Each queued
-submission also waits for the previous one's `done` signal, so two never run at
-once (an orphan, which has no wait of its own, could otherwise overwrite or be
-overwritten by the one before it). An associated
-ownership token supplies cleanup even when no later frame arrives; commit
-disarms it, and GPU feedback releases resources after the work completes.
-When committing a buffer would not reach the hook, the work is submitted at once.
-Per-submission residency and feedback-owned resources preserve GPU lifetimes.
-This does not convert BG3's renderer or presentation to Metal 4.
+- **Spatial** scales BG3's linear HDR scene color, after bloom and color grading and
+  before `FSR_Tonemap`. Tone mapping and UI composition stay BG3's. It needs only the
+  color image, so it works with TAA, SMAA or no anti-aliasing.
+- **Temporal** takes scene color, depth, motion, camera constants and jitter at BG3's
+  TAA pass, whose draw becomes a copy. The scaler gets the final HDR color with those
+  inputs.
+- `FSR_Tonemap`, FSR and RCAS are skipped while a scaler is on. Off and FSR keep BG3's
+  own passes.
 
-`MetalFXPipeline.mm` owns only the MetalFX Spatial/Temporal scaler objects,
-resource checks, output allocation, scaler encoding, and its cross-API GPU event bridge. It has no BG3 menu,
-frame presentation, patching, or distribution responsibilities.
+`TemporalJitter.mm` (metalfx) substitutes Halton (2,3) samples at three guarded native
+loads: projection, camera constants, and velocity history. Temporal uses 14/18/24/32
+phases for Ultra Quality/Quality/Balanced/Performance, and ceil(8 / area) phases
+(8-128) for Ultra Performance. A frame-local choice keeps all three consumers
+consistent during settings changes. BG3's previous projection and jitter storage
+remains responsible for motion compensation; the shared eight-sample table is
+unchanged for other views and modes. BG3's sample displacement becomes MetalFX's image
+displacement by negating X; Y keeps the native Y-up sign. The motion scale is −1, −1
+and depth is reversed.
 
-## Frame Generation
+MetalFX never frees some Temporal scalers: on macOS 27.0.1, one whose output is 1512
+pixels tall or less keeps a thread and about 28 MB, or about 200 MB after encoding.
+Creating one per frame while a window is resized hung BG3 (October 13).
 
-Frame Generation is the "MetalFX Frame Generation" checkbox (item `0x7f02`),
-added right below VSync, and requires it on (combo 82: 0 Off, 1 Double, 2 Triple; manager +0x88/+0x89, live settings +0x28/+0x29). `MetalFXOptions.mm` dims the checkbox while VSync is Off, wraps the VSync combo's callback so choosing Off while it is ticked snaps back to the last Double or Triple (removing the entry blanked BG3's dropdown), and `BG3MFXFrameGenerationEnabled` also reads the live VSync, so a VSync-off state never pairs frames. The VSync-off presentation rows below are only a defensive path. The checkbox is placed after the upscaling controls if VSync is missing,
-appears only on supported devices, and saved as `BG3MFXFrameGenerationEnabled`. It combines with every Upscaling Type, which
-is back to BG3's Off and FSR plus MetalFX Spatial and Temporal (values 0–3).
-Startup migrates earlier settings: Upscaling Type values 4 (Temporal + Frame
-Generation) and 5 (Spatial + Frame Generation) become Temporal or Spatial with
-the checkbox set, and the older Temporal-only checkbox carries over. Clearing
-the checkbox releases the interpolator and presentation worker.
+### Frame Generation
 
-Frame Generation pairs frames using the depth, motion and camera constants
-captured at BG3's TAA pass, validated as for Temporal, so the scene must be
-followed from there to `CombineUI`. Temporal attaches them to its output.
-Every other type keeps native TAA, whose output seeds the chain: MetalFX
-Spatial attaches them to its output, BG3's FSR and RCAS dispatches forward them
-from input to output, and with Off, BG3's CAS (FidelityFX sharpening) dispatch
-after tone mapping forwards them from its input to its output. The
-recognized color passes and tone mapping then carry them to `CombineUI`. Jitter
-comes from BG3's constants, so the native eight-phase sequence is described as
-is. Frames that reach `CombineUI` without these inputs (menus, loading screens,
-native-FSR fallback frames) are presented unpaired, and pairing resumes with the
-next frame that has them.
-A live trace (October 13) showed Off + Frame Generation losing the scene at
-CAS, which reads the tone-mapped RGB10A2 scene and writes the one `CombineUI`
-composes; with the CAS forward, Off + Frame Generation works live.
-EoCSight (the stealth/visibility overlay, which ping-pongs a variable number of
-times) forwards the inputs like the other color passes. Two passes draw onto an
-image that already carries them, so they keep it in place instead of clearing it:
-`PPColorGradingApplyLUTPS` with bloom off (it reads the untagged TAA input and
-writes the tagged TAA output; with bloom on it reads the tagged output and
-forwards normally) and the `Shared_UI_VFX_UI_Model_*` 3D UI effects alpha-blended
-onto the final scene image. An unrecognized draw later in the same encoder still
-clears the tag.
+The "MetalFX Frame Generation" checkbox (item `0x7f02`) sits right below VSync and
+requires it on (combo 82: 0 Off, 1 Double, 2 Triple; manager +0x88/+0x89, live settings
++0x28/+0x29). `MetalFXOptions.mm` dims it while VSync is Off, and choosing Off while it
+is ticked snaps back to the last Double or Triple. It appears only on supported
+devices, is saved as `BG3MFXFrameGenerationEnabled`, and combines with every Upscaling
+Type. Startup migrates earlier settings: Upscaling Type values 4 (Temporal + Frame
+Generation) and 5 (Spatial + Frame Generation) become Temporal or Spatial with the
+checkbox set, and the older Temporal-only checkbox carries over.
 
-Presentation follows Apple's present-thread model. While Frame Generation is on, a
-`CAMetalLayer nextDrawable` hook gives BG3 stand-in drawables backed by three
-pooled textures; BG3 renders, composes UI, and "presents" into them unchanged.
-BG3's buffering, less the drawable on screen, limits the stand-ins waiting to
-be shown: one when double-buffered, for lower latency, otherwise two. BG3 presents before encoding `CombineUI`, so the
-stand-in present is resolved at `commit`, which also signals a shared event.
-The worker in `FrameInterpolation.*` acquires real
-drawables itself and waits for that event on the GPU. It spaces the generated
-and real images about half of BG3's smoothed frame interval apart:
+`metalfx/Presenter.h` presents. While the checkbox is on, `CAMetalLayer nextDrawable`
+gives BG3 stand-in drawables. The renderer composes the UI over the generated image as
+well as the real one. A thread takes real drawables, copies both images to them on a
+second Metal 4 queue, and shows them half a frame apart. The second queue is needed
+because a copy that waits for a drawable would hold up the next frame.
 
-| Case | Presentation |
-| --- | --- |
-| VSync on | `presentDrawable:afterMinimumDuration:`, the frame's whole screen steps (refreshes, or ProMotion's update granularity; at least two refreshes, and at least BG3's filtered minimum duration rounded up) split between the images |
-| VSync off, a frame spans at least two refreshes | The same |
-| VSync off, faster | Generated image when its copy finishes, a half-interval wait on the worker, then the real image; uncapped and tearing |
+### Presenting
 
-`afterMinimumDuration:` rounds up to whole screen steps, so each minimum is set
-half a step under its count of steps: half the interval rounded up past the frame
-time and let the presenter fall behind. It would also cap the vsync-off fast
-case. The
-refresh interval is read on the main thread from the
-layer's window. The stand-in is released when the real copy completes, before
-any wait, and the worker skips the wait when BG3's next frame is already
-queued. Frames without a generated image are presented at once. Only the generated scene goes through an extra
-`CombineUI` pass. The worker never blocks BG3's or Metal's threads. Frame
-Generation requires Metal 4 FX. This implementation still needs
-displayed/pacing validation and does not establish HDR support.
-
-## Hook overhead
-
-Every intercepted Metal call runs on BG3's render thread, which issues about
-12,000 draws per frame. A `sample` of the runtime showed about half of
-that thread inside the hooks, in Temporal and in Frame Generation alike, when
-binds built strings and dictionaries and every call took a global lock to find
-the original method. Hooks now keep one `BG3MFXEncoderState` per encoder with
-fixed binding slots. Pipelines are classified once, at creation, and draws with
-unrecognized pipelines go straight to Metal. Original-method lookups are cached
-per thread. An unrecognized draw's only effect, dropping a scene association for
-the encoder's target, is applied once at `endEncoding`. A synthetic run of
-20,000 draws and 80,000 binds took 5.5 ms without hooks, 50.2 ms with the
-original hooks, and 7.2 ms after the first rewrite. In the live game the hooks'
-own share of the render thread fell from 52-54% to 14-22%. A second round caches
-the current encoder's state per thread (refreshed at encoder creation, cleared at
-`endEncoding`). It also holds bound buffers, textures and the pipeline without
-retaining them, since the encoder of a retained-references command buffer keeps
-them alive. That halved the remaining synthetic overhead (about 4.5 ms to
-2.3 ms per 20,000 draws). Encoder classes already hooked skip re-hooking, which
-otherwise took the global lock about 25 times per new encoder. A third round
-makes the per-call hooks take `self` and object arguments as non-owning, so ARC
-does not retain and release them around each call to the original method. It
-also keeps `setBytes` data in a lazy side table, so each encoder's state owns
-nothing in its binding table and is free to destroy. Synthetic overhead for 150
-encoders and about 20,000 draws went from about 1.9 ms (round 2) to about
-0.9 ms. Measured live on
-the runtime before round 3, with the game in the foreground (samples
-taken while BG3 is in the background measure its background frame throttle,
-`GameClock::CapFrame`, instead): about 16-17% of the render thread. Use
-`MTL_HUD_LOG_ENABLED=1` and `sample` for performance comparisons.
-
-## GPU resource reuse
-
-`GPUResources.*` provides pooled textures, returned on command-buffer
-completion, and a reusable Metal 4 bridge with recycled allocators, command
-buffers, events and a persistent residency set. Spatial, Temporal and frame
-interpolation intermediates come from these pools, so steady-state frames
-allocate no textures and create no Metal 4 submission objects.
-
-Temporal scalers are cached per input/output size. Creating one takes tens of
-milliseconds, and on macOS 27.0.1 MetalFX never deallocates a Temporal scaler
-whose output is 1512 px tall or less, through either the Metal 3 or Metal 4 API.
-Each keeps an `ANEServicesThread` and about 28 MB, or about 200 MB after
-encoding. Taller outputs, Spatial scalers and the frame interpolator are freed.
-Evicting such a scaler from the cache therefore reclaims nothing. A standalone
-reproduction with the full measurements is kept outside this repository for an
-Apple report. A live windowed-mode drag created one per frame
-until BG3 hung inside scaler creation with about 1,000 `ANEServicesThread`s
-(October 13). A size with no scaler now runs BG3's native FSR until it holds for
-0.3 s; the session's first scaler is created at once. The cache keeps every
-settled size whose scaler leaks: its former six-entry bound evicted by
-`NSDictionary` key order, which could drop the scaler just added, so a steady
-size recreated one every frame (about 1,000 in 35 s live, after nine window
-sizes) and hung BG3 the same way. Once another size is rendered, cached scalers
-with taller outputs, which MetalFX frees, are evicted. `temporal-hook-smoke`
-resizes through nine sizes, returns to each, and checks that every size creates
-exactly one scaler.
-
-MetalFX scalers retain the textures last assigned to them, and a Metal 4
-residency set retains every allocation added to it (both verified standalone).
-A cached scaler for a size no longer rendered therefore kept that size's BG3
-color, depth and motion targets alive after BG3 freed them. The pipeline now
-clears the scaler's texture properties after encoding (the command buffer or
-the Metal 4 bridge keeps them for the GPU), and the previous size's scaler drops
-its residency set when the size changes. `temporal-hook-smoke` checks that no
-earlier size's textures survive (24 of 32 did before).
-
-BG3 also replaces render targets at the same size (live: save loads and
-settings changes), which no size change releases. Each Metal 4 bridge records
-the submission that last used each member of its residency set and rebuilds the
-set without members idle for 16 submissions; pooled textures rotate well within
-that. `metal4-bridge-smoke` replaces its inputs at the same size and checks that
-the old ones are freed (the earlier set kept them until it reached 64
-allocations).
-
-The Metal 4 queue waits on an event that BG3's command buffer signals before
-the FX work. If that buffer fails before signaling, the queue would wait
-forever and stall every later submission, so each slot's event is a shared
-event and BG3's buffer completion raises it when the buffer ended in error.
-This path has no regression: a command buffer cannot be made to fail on
-demand.
-
-Spatial uses the same 0.3 s settle and keeps at most two sizes, the current one
-and the one before it; MetalFX frees evicted Spatial scalers. Keeping every size
-held each one's scaler and pooled textures for the session: `spatial-hook-smoke
-resize` measured +170.8 MB of GPU allocations after 24 sizes at 200–384 px input,
-and +6.3 MB with the bound.
-
-MetalFX consumes BG3's textures directly wherever it accepts their format and
-usage, avoiding per-frame conversion passes (about 0.7 ms each for Temporal and
-Frame Generation at 4K, measured with GPU timestamps). Frame Generation reads
-the RGB10A2 scene in place only on macOS 27, where `requiresPrevColorTexture = NO`
-lets the interpolator keep its own history; macOS 26 still copies the scene so a
-retained copy can serve as the previous color. Inputs that do not qualify are
-converted into pooled copies. Live, the saving is within HUD noise (about 1 fps
-at 4K); it is kept because it removes passes and memory, not for frame rate.
+`Pacing.h` decides how long an image stays on screen. A Max Frame Rate that the screen
+shows evenly, or any with Snap to Native FPS, is paced by the screen's own steps. Other
+frames use BG3's 1/(refresh rate + 1), with the screen's real rate in place of the one
+in BG3's settings, which in a borderless window can be fullscreen's.
 
 ## Failure
 
 No failure closes BG3: the player may have unsaved progress. Each turns off
 what failed and shows one notice on the main run loop (`BG3MFXFail` in
-`common/Notice.mm`); in the test build, `BG3MFX_TEST_ERRORS_STDERR=1` sends the message to stderr instead of a dialog.
+`common/Notice.mm`).
 
-- A MetalFX Spatial or Temporal initialization, resource, sequencing,
-  encoding, or GPU-completion failure turns that upscaler off. BG3's TAA and
-  FSR + RCAS, which the menu already configured underneath, render instead:
-  the FSR dispatches are forwarded and the TAA draw is no longer replaced.
-  Choosing another Upscaling Type clears the failure, so selecting the
-  MetalFX type again retries.
-- Frame Generation turns itself off with a notice naming the problem for
-  frames it cannot reproduce (unexpected composition bindings or scene
-  format, camera parameters) and for interpolator or presenter creation,
-  encoding, allocation, and GPU failures. The selected Upscaling Type
-  continues, and turning the checkbox off and on again retries.
+- Any error of the Metal 4 renderer, MetalFX and Frame Generation included, gives BG3
+  its own Metal 3 renderer back between two frames, until the next launch. Every
+  feature that requires the renderer lets go first, through the release function it
+  registered. Features that don't need it go on. Nothing is upscaled then: the game
+  runs at full resolution.
 - Native menu problems leave BG3's own options working and show one notice.
-  If the native integration cannot be installed at startup, BG3 runs without
-  MetalFX or the other optimizations.
+- A feature that can't be installed is skipped, with the features that require it, and
+  the others install.
 
-`libBG3MetalFX.dylib` is the one runtime, with no diagnostics; `libBG3MetalFXTest.dylib`
-adds exports for the standalone tests. Temporary diagnostics may be added while
-developing a feature and are removed before it is committed.
-`tools/launch/bg3mfx.py` supports only inspection and launch-time injection; it
-does not alter the app bundle.
+`libBG3MetalFX.dylib` is the one runtime, with no diagnostics. The tests include its
+source files and define `BG3MFX_METAL4_TEST` where the renderer needs stand-ins for
+BG3's functions. Temporary diagnostics may be added while developing a feature and are
+removed before it is committed. `tools/launch/bg3mfx.py` supports only inspection and
+launch-time injection; it does not alter the app bundle.
 
 ## Repository layout
 
 - `src/features/<feature>/`: feature implementations and a README describing
   behavior, integration, measured results, and validation limits.
   `src/features/root/` installs the others.
-- `src/common/`: the feature interface (`Feature.h`) and failure reporting
-  (`Notice.h`).
-- `src/common/gpu/`: reusable MetalFX encoding and GPU resource ownership.
+- `src/common/`: the feature interface (`Feature.h`), failure reporting
+  (`Notice.h`) and the screen's timing (`ScreenTiming.h`).
 - `src/common/native/`: shared guarded code patching and the supported-build manifest (`SupportedBuild.h`, one `builds/<version>.h` per supported build).
-- `src/features/metal-hooks/`: the metal-hooks feature (Metal interception).
-  It owns hook installation, shared encoder state and original-method
-  dispatch; `MetalHooks.h` is its interface for features and
-  `MetalHooksInternal.h` the private one for metalfx's renderer. It includes
-  no feature's header: the bind filter (`BindFilter.h`) is its own, switched
-  on by render-thread-optimizations.
+- `src/features/metal4-renderer/`: the renderer that the graphics features build on.
+  `Renderer.h` is its interface for them; it includes no feature's header.
 - Standalone probes and analysis programs live under `tools/probes/` and
   `tools/analysis/`.
 - `src/launcher/` and `packaging/homebrew/`: the player launcher and formula.
@@ -341,14 +140,14 @@ does not alter the app bundle.
   launch, licensed-reference downloads, release maintenance, and scoped cleanup.
 - `build/bin/`: disposable compiled launchers, libraries, tests, and probes.
 - `build/evidence/<date>-<experiment>/`: retained captures, traces, and pixel-test
-  images. Temporal quality runs use dated folders.
+  images.
 - `build/analysis/baseline/`: retained unmodded-game baseline evidence.
 - Other `build/` paths (`build/profiling/`, downloaded references) are local
   only; `make clean` never removes them. Never place game assets in tracked folders.
 
-Use source-root include paths (for example `common/gpu/GPUResources.h`) with
-`-Isrc`. Both runtime variants share the Makefile's source and header lists;
-`make install` still installs only the player launcher and runtime.
+Use source-root include paths (for example `common/native/CodePatch.h`) with
+`-Isrc`. The renderer's `Frame.mm` is C++20 and built on its own, without static
+destructors; everything else is C++17.
 
 ## Supported native builds
 
@@ -386,7 +185,7 @@ registers itself with `BG3MFX_FEATURE` in its own source file, names the
 features it requires, and knows only those, through their headers. When the
 runtime loads, `src/features/root/` finds the registrations, enables each
 feature whose `BG3MFX_FEATURE_<NAME>=1` is set while `BG3MFX_ENABLE=1`, or
-whose own check asks for it, together with everything it requires, and
+whose own check asks for it, together with everything it requires or wants, and
 installs them in dependency order. Every feature installs before any
 activates, so a provider (custom-render-stages) patches BG3 only once its
 dependents have registered with it. A feature that patches the executable
@@ -395,9 +194,9 @@ dependents, each reporting why through `BG3MFXFail`. The player launcher sets ev
 turn it off. `tools/launch/bg3mfx.py` sets only the
 features named with `--feature`, so a live test exercises one at a time.
 `BG3MFX_FEATURE_METALFX` covers MetalFX Spatial, Temporal (with its jitter
-hooks and Ultra Performance), Frame Generation and the FSR_Tonemap skip. No
+hooks and Ultra Performance) and Frame Generation. No
 feature enables itself. The Video menu is patched
-only for a feature that adds options to it (metal-hud, metalfx).
+only for a feature that adds options to it.
 
 - `src/features/root/Root.mm`: the root feature. Its constructor runs last in
   the image (the Makefile links it last), checks the executable's UUID once,
@@ -408,37 +207,48 @@ only for a feature that adds options to it (metal-hud, metalfx).
   (tick boxes, sliders and combos). It
   patches the Video and Gameplay options managers' Init, and the Video one's
   ApplyCombo, at activation, after those features have installed.
-- `src/features/custom-menu/RefreshRepair.*`: part of custom-menu (which
-  requires metal-hooks for it): a present-duration filter that replaces BG3's
-  1/(settings refresh + 1), the fullscreen mode's rate kept in a borderless
-  window, with 1/(screen rate + 1).
 - `src/features/custom-menu/FullscreenFit.*`: part of custom-menu: after
   macOS's full-screen transition, moves BG3's Borderless window, left as tall
   as the whole screen with its bottom off screen on a notched display, to the
   frame below the notch.
 - `src/common/ScreenTiming.*`: the game window's screen timing from
   `NSScreen` (shortest and longest intervals, step), read on the main thread
-  and copied for any thread; used by custom-menu and max-frame-rate.
+  and copied for any thread; used by the renderer and max-frame-rate.
 - `src/features/custom-menu/RenderViewFocus.*`: part of custom-menu. It keeps
   BG3's render view first responder across `BindSurface`, so the Video options
   respond to the first click after a fullscreen settings change.
+- `src/features/metal4-renderer/`: the metal4-renderer feature. `Install.mm` registers
+  it, `Renderer.h` is what features use, `Shaders.mm` hooks pipeline creation, and
+  `Frame.mm` with the headers it includes encodes and commits the frames. The
+  [README](../../src/features/metal4-renderer/README.md#implementation) lists every file.
+- `src/features/metal4-renderer/metalfx/`: `Passes.h` (scene tracking), `Encoding.h`
+  (scalers, interpolator, composition) and `Presenter.h` (Frame Generation's images).
 - `src/features/metalfx/MetalFX.mm`: the metalfx feature (native; requires
-  custom-menu and metal-hooks), the only feature under `metalfx/`. Its
-  install puts in Temporal's jitter, Ultra Performance (optional), the
-  renderer and the options; its activation hooks `CAMetalLayer` for the
-  renderer and restores the saved choices. In the test runtime
-  (`BG3MFX_STANDALONE_TEST_HOOKS`) it is not native, requires only
-  metal-hooks and installs only the renderer, so the hook regressions run it
-  outside BG3.
+  custom-menu, wants metal4-renderer), the only feature under `metalfx/`. Its
+  install puts in Temporal's jitter, Ultra Performance (optional), CAS sharpening
+  (optional) and the options.
 - `src/features/metalfx/temporal-upscaling/TemporalJitter.*`: part of
   metalfx: Temporal's jitter, guarded sample selection and ARM64
   preservation. If it cannot install it shows "MetalFX could not start" and
-  metalfx's install fails.
+  MetalFX stays off.
 - `src/features/improved-draw-distance/ImprovedDrawDistance.*`: raises the distance at which
   BG3's size cull reaches full strength from 50 m to 100 m, so small props and
   their shadows stay drawn about twice as far
   (`BG3MFX_FEATURE_IMPROVED_DRAW_DISTANCE=1`, set by the player launcher). Patches the two sites in
   `ls::GlobalSwitches::Reset` that write it (+0x80/+0x84/+0x88).
+- `src/features/larger-texture-cache/LargerTextureCache.*`: multiplies the size of
+  Granite's texture tile cache, so that it follows the Mac's recommended GPU memory
+  (`BG3MFX_FEATURE_LARGER_TEXTURE_CACHE=1`, set by the player launcher). Patches the one load in
+  `vt::GraniteManager::GetOrCreateGpuCache` that passes the size to Granite. Independent of
+  the Metal 4 renderer.
+- `src/features/faster-texture-streaming/FasterTextureStreaming.*`: 128 texture tiles decoded at once
+  instead of 64 (`BG3MFX_FEATURE_FASTER_TEXTURE_STREAMING=1`, set by the player launcher). Patches
+  Granite's `ContextImplementation::Initialize`. Independent of the Metal 4 renderer.
+- `src/features/reduce-dialog-pop-in/ReduceDialogPopIn.*`: keeps the sharpest textures of the
+  party and nearby characters loaded (`BG3MFX_FEATURE_REDUCE_DIALOG_POP_IN=1`, set by the player
+  launcher). Hooks `UpdateCharacterVisual`, `vt::GraniteManager::UpdateSystem` and
+  `ls::TextureCache::CalculateTextureLOD`. Independent of the
+  Metal 4 renderer.
 - `src/features/metalfx/ultra-performance/UltraPerformance.*`: part of
   metalfx, optional: when it cannot install, MetalFX starts without Ultra Performance.
 - `src/features/metalfx/cas-sharpening/CASSharpening.*`: part of metalfx,
@@ -450,37 +260,18 @@ only for a feature that adds options to it (metal-hud, metalfx).
   them. CAS reads its hair mask (an eighth of the render resolution) at output
   pixel / 8 within the Viewport block's (buffer 9) half-resolution bounds; with
   upscaling the renderer resamples the mask to an eighth of the output and
-  scales those bounds for BG3's CAS dispatch, using the compute constant
-  bindings metal-hooks records for the watched slots.
-- `src/features/metalfx/renderer/MetalFXRenderer.mm`: part of metalfx. It is metal-hooks'
-  renderer extension (`MetalHooksInternal.h`): scene tracking, the Spatial and
-  Temporal dispatch that replaces FSR, the FSR_Tonemap skip, Frame
-  Generation's composition, presentation and stand-in drawables, and reduced
-  resolution's renderer corrections. metal-hooks calls it at command buffer
-  and encoder creation, pipeline creation and bind, the draws of the
-  pipelines it recognizes, dispatch, encoder end, present and commit.
+  scales those bounds for BG3's CAS dispatch.
 - `src/features/metalfx/MetalFXOptions.mm`: the MetalFX Upscaling Types,
   Frame Generation, the Ultra Performance quality, and mode persistence.
-  Selection changes reach the renderer through
-  `BG3MFXMetalFXSelectionChanged`.
+  The renderer reads the choices through `BG3MFXRendererUseMetalFX`.
 - `src/features/metal-hud/MetalHUD.mm`: the metal-hud feature (requires
   custom-menu): adds the Show Metal HUD checkbox.
 - `src/features/max-frame-rate/MaxFrameRate.mm`: the max-frame-rate feature (requires
-  custom-menu and metal-hooks): a Snap to Native FPS checkbox between Max
+  custom-menu and metal4-renderer): a Snap to Native FPS checkbox between Max
   Frame Rate's tick box (0x53) and slider (0x54), following the tick box.
   Ticked, it wraps the slider's callback to keep the cap on rates the screen
-  shows natively (divisors of its native refresh rates, down to 30), and, as a `BG3MFXMetalHooksFilterPresentDuration` filter
-  after custom-menu's refresh repair, makes BG3's
-  `presentDrawable:afterMinimumDuration:` use 0 at the screen's highest
-  rate and 1/rate - half a screen update step below it while the cap is on.
-- `src/features/metal-hooks/MetalHooks.mm`: the metal-hooks feature, enabled by the
-  features that require it (the hook regressions set its flag); it hooks Metal
-  at activation, after the menu and the native patches. Features that require
-  it register with its hook points (`MetalHooks.h`) from their install: a
-  new-encoder observer, a render-pass observer, a present-duration filter, a render-pipeline descriptor filter, one draw
-  replacement and one pipeline substitution (Metal gets another pipeline at
-  bind; every part of bg3mfx still sees BG3's). Each point holds up to four observers in a fixed array,
-  read without locks; with none registered the cost is one count check.
+  shows natively (divisors of its native refresh rates, down to 30). The renderer
+  paces to it (`Pacing.h`).
 - `src/common/native/CodePatch.*`: shared in-memory code patching (header-padding branch
   islands, branch range checks, all-or-nothing page protection) and read-only
   pointer writes (vtable entries in `__DATA_CONST`). `BG3MFXHookEntry` hooks
@@ -493,6 +284,7 @@ only for a feature that adds options to it (metal-hud, metalfx).
   without one gets BG3's calls unchanged. A list is added on the call that
   opens the view's sequence (the First or FullScreen pack) and the view's
   later packs are skipped, without depending on their number or order.
+  A list can only leave out some of BG3's stages.
   Registration rejects types the Span overload does not build, a stage before
   a stage its construction looks up, and Game or Player lists without the
   stages `App::InitFrameStages` inserts around. Enabled by the features that
@@ -502,7 +294,7 @@ only for a feature that adds options to it (metal-hud, metalfx).
   `StartRecording` (`BG3MFXOverrideStageMethod`) by replacing the entry in that
   class's vtable at activation, after checking it against the active build
   (`CustomRenderStages::StageMethods`).
-- `src/features/custom-pipeline-bundles/`: the pieces of BG3 pipelines a
+- `src/features/metal4-renderer/pipeline-bundles/`: the pieces of BG3 pipelines a
   pipeline record (op 0x2b) carries. `PipelineRecord.h` reads and writes a
   record's program, depth-stencil state, stencil reference, rasterizer and
   blend state. `CustomPipelineBundles.*` describes each kind of piece BG3
@@ -515,14 +307,9 @@ only for a feature that adds options to it (metal-hud, metalfx).
   `DataLoader::CreateShader` and `GPUDevice::CreateDepthState` record
   programs' paths and depth-stencil states' settings; blend and rasterizer
   settings are read from BG3's own copies.
-- `src/features/render-thread-optimizations/` filters redundant binds (`BG3MFX_FEATURE_RENDER_THREAD_OPTIMIZATIONS=1`, requires metal-hooks): fragment texture slots and pipelines
-  already bound in the encoder are not forwarded to the driver. The rules
-  are metal-hooks' (`src/features/metal-hooks/BindFilter.h`), inline in its
-  bind hooks; the feature turns them on with
-  `BG3MFXMetalHooksFilterRedundantBinds`.
 - `src/features/improved-shadows/`: Improved Shadows
-  (`BG3MFX_FEATURE_IMPROVED_SHADOWS=1`, requires custom-render-stages,
-  custom-pipeline-bundles and metal-hooks; native, since it calls BG3
+  (`BG3MFX_FEATURE_IMPROVED_SHADOWS=1`, requires custom-render-stages
+  and metal4-renderer; native, since it calls BG3
   functions). `ImprovedShadows.mm` registers the feature and installs three
   parts:
 - `src/features/improved-shadows/DuplicateShadowFix.*`: it registers bg3mfx's
@@ -535,7 +322,7 @@ only for a feature that adds options to it (metal-hud, metalfx).
     normal, and keeps the full normal offset (no grazing fade);
   - at the first `CascadedShadowMaskStage::Load` (an override through
     custom-render-stages) it clones BG3's 12 programs with its own fragment
-    function (custom-pipeline-bundles) and puts the clones in every shadow mask
+    function (pipeline bundles) and puts the clones in every shadow mask
     stage's program table; its `Unload` override puts BG3's back first;
   - its `StartRecording` override records GBuffer0's bind at fragment
     texture 6 with BG3's `SetTextureSafe` at the head of the stage's list,
@@ -549,18 +336,14 @@ only for a feature that adds options to it (metal-hud, metalfx).
 - `src/features/improved-shadows/PointLightShadowFix.*`: point lights no
   longer throw straight-edged black wedges from their own shadow faces. BG3
   draws each tetrahedron face over half the light's tile without the clip
-  distances that keep it to its triangle. Through metal-hooks' draw
-  replacement, shadow caster draws whose `_PerCamera` (fragment buffer 11) has
+  distances that keep it to its triangle. Through the renderer's changes to
+  single draws, shadow caster draws whose `_PerCamera` (fragment buffer 11) has
   `g_TetrahedronFaceIndex` 0-3 are drawn with the viewport moved into a region
   of their own (at half resolution when the tile fills the target), and the
-  next atlas `LinearizeDepth` uses a clone that reads each texel from its
-  face's region. Pending tile coordinates hold weak source-texture and
-  command-buffer identities, plus the buffer's recording generation. Only a
-  matching atlas source in that recording consumes them. Missing constants,
-  incompatible casters and rejected composites invalidate the pending sequence;
-  driver recycling cannot match a previous recording at the same address.
+  next atlas `LinearizeDepth` of the same list uses a version that reads each texel
+  from its face's region.
 - `src/features/improved-display/`: Improved Display (`BG3MFX_FEATURE_IMPROVED_DISPLAY=1`,
-  requires metal-hooks and custom-menu; native). A Color Mode combo
+  requires metal4-renderer and custom-menu; native). A Color Mode combo
   (Improved SDR, Vivid SDR, Improved HDR, Vivid HDR; saved; before a
   choice, Improved HDR where the screen reports any potential headroom)
   chooses BG3's SDR path or its HDR grading, at SDR's saturation or (Vivid)
@@ -574,16 +357,13 @@ only for a feature that adds options to it (metal-hud, metalfx).
   × the screen's current headroom, from a table measured on BG3's LUT and
   paper white read from `GraphicSettings`) and
   `ls::GameRenderView::Update` (it sets the view's state-changed flag when
-  the headroom or mode changes, so BG3 rebuilds its display LUT). Through
-  metal-hooks it turns BGR10A2 attachments, and the composites' and soft
-  cursor's RGB10A2 ones (the launcher's HDR option), into RGBA16Float, replaces
-  `CombineUI_HDR` and `CombineUINo_UI_HDR` (PQ to extended linear, partly
-  covered UI blended as BG3's SDR composite does) and `CombineUI` and
-  `CombineUI_NoUI` (BG3's SDR composite, decoded as sRGB BT.709) with
-  `ImprovedDisplayShader.h`'s (Improved HDR also scales chroma to SDR's),
-  and substitutes variants that apply BG3's HDR saturation (Vivid SDR and HDR),
-  compress into sRGB on screens without P3 and roll highlights off into the
-  headroom where BG3's LUT would clamp them.
+  the headroom or mode changes, so BG3 rebuilds its display LUT). It gives the renderer
+  versions of the pipelines that draw to BG3's drawable, for RGBA16Float: `CombineUI_HDR`
+  and `CombineUINo_UI_HDR` (PQ to extended linear, partly covered UI blended as BG3's
+  SDR composite does) and `CombineUI` and `CombineUI_NoUI` (BG3's SDR composite, decoded
+  as sRGB BT.709) use `ImprovedDisplayShader.h`'s functions, one version for each
+  saturation, sRGB compression on screens without P3, and highlight roll-off into the
+  headroom where BG3's LUT would clamp.
   One patched instruction starts BG3's HDR calibration at its paper white and
   contrast phase, skipping the peak luminance page.
 - `src/features/power-mode/`: Power Mode (`BG3MFX_FEATURE_POWER_MODE=1`,
@@ -599,12 +379,6 @@ only for a feature that adds options to it (metal-hud, metalfx).
   `SetupEngineParameters` take their uniform allocations from a per-thread
   slice reserved through BG3's own `MetalRenderer` lock; a hook on
   `BeginFrame`'s reset retires the slices.
-- `src/features/new-character-crash-fix/NewCharacterCrashFix.*`: Character Creation Crash Fix (experimental;
-  `BG3MFX_FEATURE_NEW_CHARACTER_CRASH_FIX=1`, requires metal-hooks). From
-  metal-hooks' new-encoder hook point it binds a zero-filled,
-  untracked stand-in at compute buffer indices 1 and 6 and fragment index 1 on
-  each new encoder, so a clustered-lighting pass that BG3 dispatches without
-  `ClusterInfoBuffer` reads no lights instead of faulting the GPU.
 - `src/features/scripting-engine-improvements/ScriptingEngineImprovements.*`: Scripting
   Engine Improvements (`BG3MFX_FEATURE_SCRIPTING_ENGINE_IMPROVEMENTS=1`; native). An entry
   hook on `lua_gc` answers BG3's manual collection steps with "cycle finished" while a
@@ -629,7 +403,7 @@ only for a feature that adds options to it (metal-hud, metalfx).
   (`BG3MFX_FEATURE_ANIMATION_OPTIMIZATIONS=1`).
 - `src/features/ssao-blur-fix/SSAOBlurFix.*`: SSAO's horizontal blur pass
   blurs horizontally again (`BG3MFX_FEATURE_SSAO_BLUR_FIX=1`, set by the
-  player launcher). Patches the unified-memory branch of
+  player launcher; requires metal4-renderer). Patches the unified-memory branch of
   `CompareSetAndBindConstantBuffer<PPSAO_Blur::blur>` to record op 0x07 with
   the ring slot it just wrote, through the `SSAOBlur` island, instead of op
   0x08, whose replay binds the frame's last write for both passes.
@@ -646,15 +420,7 @@ only for a feature that adds options to it (metal-hud, metalfx).
   working, and 1.0 otherwise. BG3 then sizes its own render targets, 72 jitter
   phases and a plain Temporal scaler need no further patches.
 - Header-padding islands: Temporal jitter `0x000`–`0x0c0`, Lua error jumps `0x700`, uniform
-  slices `0xa00`, render scale `0xa40`, SSAO blur `0xac0`, custom pipeline bundles `0xad8`, improved display `0xb08`, script fixes `0xb38`, CAS rendering `0xb68`, Lua garbage collection `0xb80` (offsets from
+  slices `0xa00`, render scale `0xa40`, SSAO blur `0xac0`, custom pipeline bundles `0xad8`, improved display `0xb08`, script fixes `0xb38`, CAS rendering `0xb68`, Lua garbage collection `0xb80`, larger texture cache `0xb98`, reduce dialog pop-in `0xbb0` (offsets from
   `0x100004000`). Each install checks its range is still zero.
-- `src/features/metal-hooks/MetalHooks.mm`: Metal hooks; `src/features/metalfx/renderer/MetalFXRenderer.mm`: exact texture
-  association and pass replacement.
-- `src/features/metalfx/spatial-upscaling/SpatialUpscaler.*` and `src/features/metalfx/temporal-upscaling/TemporalUpscaler.*`: BG3-specific inputs,
-  conversions, and destinations for each scaler.
-- `src/common/gpu/MetalFXPipeline.*`: backend MetalFX scaler setup and encoding.
-- `src/common/gpu/GPUResources.*`: texture pools and the reusable Metal 4 submission bridge.
-- `src/features/metalfx/frame-generation/FrameInterpolation.*`: frame interpolation, stand-in drawables, and the
-  presentation worker.
-- `tests/features/`, `tests/common/`, and `tests/integration/`: synthetic Metal pixel and hook regressions.
+- `tests/features/`, `tests/common/`, and `tests/integration/`: synthetic checks of each feature and of the renderer.
 - `tools/launch/bg3mfx.py`: guarded, bundle-preserving development launch.

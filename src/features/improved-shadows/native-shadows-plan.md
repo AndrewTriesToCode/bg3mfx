@@ -1,5 +1,9 @@
 # Plan: improved shadows through BG3's own shader programs
 
+> A record of the plan as it was carried out. metal-hooks no longer exists, and
+> custom-pipeline-bundles is now part of the
+> [Metal 4 renderer](../metal4-renderer/pipeline-bundles/README.md).
+
 Status: **implemented; synthetic tests only, not yet checked live.** The
 previous implementation worked at the Metal level through metal-hooks. This
 plan moves it into BG3's renderer, with
@@ -122,7 +126,7 @@ one full-screen draw.
 ## Facts relied on
 
 - `BG3MFXCreateProgram`, `BG3MFXFunctionLibrary`
-  ([custom-pipeline-bundles](../custom-pipeline-bundles/README.md)).
+  ([custom-pipeline-bundles](../metal4-renderer/pipeline-bundles/README.md)).
 - `BG3MFXOverrideStageMethod` for 0x03 Load and Unload
   ([custom-render-stages](../custom-render-stages/README.md)). `Load` returns
   a bool.

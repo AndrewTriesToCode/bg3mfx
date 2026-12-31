@@ -522,14 +522,14 @@ running process like the others. The installed game is not modified.
 | `GameThread::DoWork`, `ServerWorker::DoWork` | Our loops, calling BG3's `Update` functions |
 | `WorkerThreadScheduler` and `WorkerThreadBatch` functions | Our job system, keeping BG3's object layout |
 | `GameClock::CapFrame` | The frame clock |
-| `MetalRenderer::BeginFrame` and the present path | Our frames in flight, through metal-hooks |
+| `MetalRenderer::BeginFrame` and the present path | Our frames in flight, in metal4-renderer |
 
 | Existing feature | With the new loop |
 | --- | --- |
 | `thread-idling` | Replaced by `power-mode` |
 | `reduce-locking` | Slice design reused; its two patches replaced in Stage 4 |
 | `max-frame-rate` | Setting kept; feeds the frame clock |
-| `render-thread-optimizations`, `animation-optimizations` | Unchanged |
+| `animation-optimizations` | Unchanged |
 | `metalfx` | Frame Generation presents on its own schedule, so it must take deadlines from the frame clock |
 
 It installs completely or not at all: if any expected instruction differs, BG3

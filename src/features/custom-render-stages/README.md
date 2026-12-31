@@ -20,7 +20,9 @@ First or FullScreen pack), and the view's later packs are skipped, whatever
 their number or order. Registration rejects a code the Span overload does not
 build, a stage before a stage its construction looks up, and Game or Player
 lists without the stages `App::InitFrameStages` inserts BG3's game stages
-around.
+around. A list can only leave out some of BG3's stages: the
+[Metal 4 renderer](../metal4-renderer/README.md) has no waits for an added,
+repeated or moved one, so such a list is refused at startup.
 
 ### Stage method overrides
 
@@ -65,4 +67,5 @@ passthrough for every kind, one list per opened view whatever packs follow,
 unknown spans forwarded, validation, view classification, and the read-only
 pointer write; method override validation, one owner per method, the entry
 guard, the patch, and BG3's methods handed back, against stand-in read-only
-vtables.
+vtables. `stage_lists_smoke.mm` checks Improved Shadows' lists against BG3's, and
+that added, repeated and moved stages are refused.

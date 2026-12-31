@@ -17,10 +17,11 @@ It also adds a **Power Mode** option in Options → Gameplay, below Input Mode:
 | --- | --- |
 | Normal (default) | None |
 | Low Power | The High job workers |
-| Eco | All job workers, Main, GameThread, the server, texture streaming and file I/O |
+| Eco | All job workers, Main, GameThread and the server |
 
-A choice applies at once and is saved (`BG3MFXPowerMode`). Audio, network and
-system threads always keep their own priority.
+A choice applies at once and is saved (`BG3MFXPowerMode`). Texture
+streaming, file I/O, audio, network and system threads always keep their own
+priority.
 
 macOS has no public way to choose a core type, so a mode is a hint. On an M5 Pro
 (macOS 27.3), threads at priority 4 ran almost only on the lower tier of cores
@@ -78,6 +79,8 @@ Displayed, Lower City, idle party, M5 Pro, 120 Hz with VSync, Game Mode on,
 | Normal | 11.8 W | 120 fps | 120 fps, 12.2 W |
 | Low Power | 8.4 W | 120 fps | 80 fps, 7.4 W |
 | Eco | 1.5 W | 56 fps | Not measured |
+
+Eco was measured while it still lowered texture streaming and file I/O.
 
 Against CPU Thread Idling at the same settings, a prototype of this job system
 used about 7 to 11% less processor energy per frame. The

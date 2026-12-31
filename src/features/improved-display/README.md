@@ -3,8 +3,8 @@
 Technical name: `improved-display`.
 
 Opt-in with `BG3MFX_FEATURE_IMPROVED_DISPLAY=1` (the `bg3mfx` launcher sets
-it; development launches: `--feature improved-display`). Requires metal-hooks
-and custom-menu. Native: it hooks BG3 functions, so it needs the supported
+it; development launches: `--feature improved-display`). Requires the
+[Metal 4 renderer](../metal4-renderer/README.md) and custom-menu. Native: it hooks BG3 functions, so it needs the supported
 build.
 
 ## Behavior
@@ -167,23 +167,23 @@ Improved HDR holds for their Vivid modes too, except saturation):
 - **Color Mode menu** (custom-menu). The combo is added below Refresh Rate
   when BG3 builds the Video options. `BG3MFXMenuShowComboItemDescriptions`
   makes the page list each mode's name and description.
-- **Pipelines** (metal-hooks):
-  - A render-pipeline filter changes every BGR10A2Unorm attachment (BG3's HDR
-    drawable format) to RGBA16Float.
-  - With the launcher's HDR option on, BG3 builds its drawable's pipelines
-    (the composites and the soft cursor) for RGB10A2Unorm instead, and tone
-    maps (`PPToneMap_LUT`) into an RGB10A2Unorm offscreen target. Only the
-    composite and cursor pipelines are moved off that format; the tone map
-    keeps its target.
-  - It swaps the fragment functions of `CombineUI_HDR`,
-    `CombineUINo_UI_HDR`, `CombineUI` and `CombineUI_NoUI` for bg3mfx's
+- **Pipelines**, through the renderer's
+  [shader replacement](../metal4-renderer/README.md#for-other-features). BG3 keeps
+  its own pipelines; the renderer draws with other versions of them:
+  - The composites (`CombineUI_HDR`, `CombineUINo_UI_HDR`, `CombineUI` and
+    `CombineUI_NoUI`) get bg3mfx's fragment functions
     ([`ImprovedDisplayShader.h`](ImprovedDisplayShader.h), compiled once per
-    device at runtime), and draws them to RGBA16Float.
-  - A pipeline substitution builds variants of each HDR composite for every
-    combination of saturation (Improved or Vivid HDR), sRGB compression and
-    highlight roll-off (at 14 headroom steps from 1 to 16): 59 besides the
-    base. It binds the one for the mode, the screen and the tone scale. Each
-    SDR composite gets one variant, for Vivid SDR.
+    device at runtime) and draw to RGBA16Float. The soft cursor, and anything else
+    BG3 draws to BGR10A2Unorm, only changes format.
+  - Each HDR composite has a version for every combination of saturation (Improved
+    or Vivid HDR), sRGB compression and highlight roll-off (none, or at 14 headroom
+    steps from 1 to 16): 60 in all. Each SDR composite has two, Improved and Vivid.
+  - A version is used only when the target is RGBA16Float, so BG3's 8-bit offscreen
+    composites keep BG3's pipeline. The mode, the screen and the tone scale pick it.
+  - If a version can't be built, the whole feature turns itself off.
+- **After an error of the renderer** the layer gets BG3's format and color space back
+  before BG3 takes its next drawable, and the tone scale and Color Mode have no
+  effect. The same holds for loading before the renderer's first frame.
 
 The HDR composites:
 
@@ -281,8 +281,8 @@ scene (M5 Pro, 2560×1440, Studio Display P3, so no sRGB compression):
 
 The LUT rebuild runs only when the headroom, mode or a setting changes
 (switching between an Improved mode and its Vivid one only binds another
-variant). The variants are 59 extra pipeline builds per HDR composite
-function and one per SDR composite function, at their creation.
+variant). The versions are 60 extra pipeline builds per HDR composite
+function and two per SDR composite function, at their creation.
 
 Improved HDR's colors are scaled in the composite rather than in BG3's LUT
 shader. A patched copy of `PPComputeDisplayLUT_ZCAM` (its IR rebuilt with
@@ -299,7 +299,14 @@ game on BG3's LUT shader (synthetic), that matched SDR's neutral axis within
 and gamut target (BT.709 or P3) follow its HDR/SDR mode, which is not an
 `init_TsParams` argument. Using BG3's SDR path removes that difference.
 
+The versions through the Metal 4 renderer are checked only synthetically so far; all
+results above are from the earlier Metal 3 version.
+
 ## Tests
+
+[`pipelines_smoke.mm`](../../../tests/features/improved-display/pipelines_smoke.mm)
+(synthetic) checks which pipelines get versions, which one is picked, and that BG3's
+layer comes back after an error.
 
 [`improved_display_smoke.mm`](../../../tests/features/improved-display/improved_display_smoke.mm)
 (synthetic, offscreen) draws the HDR replacements from a PQ scene and the

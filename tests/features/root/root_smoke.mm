@@ -146,6 +146,23 @@ int main() {
               [skipped(entries, "loop-b") isEqualToString:@"Its requirements form a cycle."] &&
               [skipped(entries, "orphan") hasPrefix:@"Requires missing"], "cycle and unknown reasons");
 
+        // `wants` enables and installs first like `requires`, but the feature is
+        // installed even when the other is off or failed.
+        BG3MFXFeature eager = feature<11>("eager", nullptr);
+        eager.wants = needsProvider;
+        flags({}); setenv("BG3MFX_FEATURE_EAGER", "1", 1);
+        runAll({&eager, &provider});
+        check((calls == std::vector<std::string>{"install provider", "install eager", "activate provider", "activate eager"}),
+              "a wanted feature is enabled and installed first");
+        failInstall = {"provider"};
+        entries = runAll({&eager, &provider});
+        check(active(entries, "eager") && calls.size() == 3, "a wanted feature that fails");
+        failInstall = {};
+        setenv("BG3MFX_FEATURE_PROVIDER", "0", 1);
+        entries = runAll({&eager, &provider});
+        check(active(entries, "eager") && calls.size() == 2 && failures.empty(), "a wanted feature turned off");
+        unsetenv("BG3MFX_FEATURE_EAGER");
+
         // A second registration under a taken name is ignored.
         flags({"BG3MFX_FEATURE_PROVIDER"});
         const BG3MFXFeature again = feature<10>("provider", nullptr);

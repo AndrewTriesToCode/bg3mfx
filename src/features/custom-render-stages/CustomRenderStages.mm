@@ -52,6 +52,13 @@ const PackInfo packInfo[PackCount] = {
     {"Third", &Sites::ThirdPack, BG3MFXStagePack::Third, sizeof BG3MFXStagePack::Third},
     {"Additional", &Sites::AdditionalPack, BG3MFXStagePack::Additional, sizeof BG3MFXStagePack::Additional},
 };
+// The packs that BG3 passes for each kind of view, in its order.
+const std::vector<int> native[BG3MFXViewKindCount] = {
+    {First, Shadow, Second, Shadow, Third},
+    {First, Shadow, Second, Shadow, Third},
+    {FullScreen},
+    {First, EarlyVtResolve, Shadow, Second, Shadow, Third, Additional},
+};
 const char *const kindNames[BG3MFXViewKindCount] = {"game", "player", "fullscreen", "offscreen"};
 
 // The types the Span overload's switch builds, with the types each one's
@@ -196,6 +203,15 @@ BOOL BG3MFXSetViewStages(BG3MFXViewKind kind, const char *feature, const uint8_t
         for (uint8_t anchor : appAnchors)
             if (!present[anchor])
                 return fail([NSString stringWithFormat:@"The %s stage list needs stage type 0x%02x for BG3's game stages.", kindNames[index], anchor]);
+    // The renderer knows what each of BG3's stages waits for, with one of each in BG3's order. A list may leave stages out, no more: an
+    // added, repeated or moved stage would stop the renderer in the middle of the game, or draw without a wait that it needs.
+    std::bitset<256> seen;
+    size_t next = 0;
+    for (int pack : native[index])
+        for (size_t i = 0; i < packInfo[pack].count && next < count; ++i)
+            if (packInfo[pack].bytes[i] == codes[next] && !seen[codes[next]]) seen.set(codes[next++]);
+    if (next < count)
+        return fail([NSString stringWithFormat:@"The %s stage list adds, repeats or moves stage type 0x%02x. A list can only leave out some of BG3's stages.", kindNames[index], codes[next]]);
     lists[index] = {feature, std::vector<uint8_t>(codes, codes + count)};
     return YES;
 }

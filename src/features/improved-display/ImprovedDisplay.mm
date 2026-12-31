@@ -12,7 +12,7 @@
 #include "common/native/CodePatch.h"
 #include "common/native/SupportedBuild.h"
 #import "features/custom-menu/CustomMenu.h"
-#import "features/metal-hooks/MetalHooks.h"
+#include "features/metal4-renderer/Renderer.h"
 #include "features/improved-display/ImprovedDisplayShader.h"
 
 // improved-display: replaces BG3's Windows-style HDR (PQ in absolute nits, a
@@ -64,8 +64,11 @@ std::atomic<unsigned> headroomGeneration{0};
 // Whether the window's screen shows less than P3: the composition then binds
 // its sRGB-compressing variant.
 std::atomic<bool> compressToSRGB{false};
-// Set once every part is in place; until then the tone scale is BG3's.
+// The layer, the tone scale and the color mode are bg3mfx's: from the renderer's
+// first frames until it stops. Otherwise they are BG3's. updateHDRState: switches,
+// at the start of a frame, before BG3 takes the frame's drawable.
 std::atomic<bool> active{false};
+std::atomic<bool> unavailable{false}; // no composition shader: BG3's image stays
 
 // The Color Mode combo's values, the player's saved choice (or none), and
 // the look it resolves to. With no choice, the window's screen gets
@@ -113,12 +116,16 @@ bool validChoice(int choice) { return choice == SDR || choice == HDR || choice =
 constexpr int toneCount = 16, contrastCount = 5;
 constexpr float toneMax[toneCount] = {50, 75, 100, 150, 200, 300, 400, 600, 800, 1200, 1600, 2400, 3200, 4800, 6400, 10000};
 constexpr float toneContrast[contrastCount] = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f};
-constexpr float tonePeak[contrastCount][toneCount] = {
-    {126.3f, 151.7f, 172.7f, 207.1f, 235.5f, 325.7f, 425.0f, 584.3f, 724.0f, 967.4f, 1179.6f, 1545.8f, 1849.5f, 2331.5f, 2711.6f, 3359.5f},
-    {92.6f, 121.9f, 148.1f, 194.4f, 235.7f, 330.6f, 425.3f, 584.3f, 724.0f, 967.4f, 1179.6f, 1545.8f, 1849.5f, 2331.5f, 2711.6f, 3359.5f},
-    {67.9f, 98.0f, 126.9f, 182.5f, 235.9f, 337.9f, 435.0f, 609.7f, 765.3f, 1039.3f, 1279.9f, 1698.7f, 2063.1f, 2689.6f, 3206.0f, 4115.7f},
-    {49.8f, 78.7f, 108.8f, 171.4f, 236.1f, 370.1f, 508.2f, 789.2f, 1061.8f, 1580.3f, 2070.0f, 2983.3f, 3831.0f, 5273.4f, 6512.6f, 8886.4f},
-    {36.5f, 63.3f, 93.3f, 160.9f, 236.4f, 405.3f, 592.9f, 990.6f, 1341.0f, 2031.0f, 2831.2f, 4435.0f, 6025.7f, 9148.0f, 12189.8f, 18776.6f}};
+constexpr float tonePeak[contrastCount][toneCount] = {{126.3f, 151.7f, 172.7f, 207.1f, 235.5f, 325.7f, 425.0f, 584.3f, 724.0f,
+                                                       967.4f, 1179.6f, 1545.8f, 1849.5f, 2331.5f, 2711.6f, 3359.5f},
+                                                      {92.6f, 121.9f, 148.1f, 194.4f, 235.7f, 330.6f, 425.3f, 584.3f, 724.0f,
+                                                       967.4f, 1179.6f, 1545.8f, 1849.5f, 2331.5f, 2711.6f, 3359.5f},
+                                                      {67.9f, 98.0f, 126.9f, 182.5f, 235.9f, 337.9f, 435.0f, 609.7f, 765.3f,
+                                                       1039.3f, 1279.9f, 1698.7f, 2063.1f, 2689.6f, 3206.0f, 4115.7f},
+                                                      {49.8f, 78.7f, 108.8f, 171.4f, 236.1f, 370.1f, 508.2f, 789.2f, 1061.8f,
+                                                       1580.3f, 2070.0f, 2983.3f, 3831.0f, 5273.4f, 6512.6f, 8886.4f},
+                                                      {36.5f, 63.3f, 93.3f, 160.9f, 236.4f, 405.3f, 592.9f, 990.6f, 1341.0f,
+                                                       2031.0f, 2831.2f, 4435.0f, 6025.7f, 9148.0f, 12189.8f, 18776.6f}};
 // Interpolated in log maxNits and linear contrast; paper white scales it.
 float lutPeak(float maxNits, float contrast, float paperWhite) {
     maxNits = std::fmin(std::fmax(maxNits, toneMax[0]), toneMax[toneCount - 1]);
@@ -137,11 +144,15 @@ uintptr_t settingsGlobal;
 // The headroom the composition rolls highlights off into, or 0.
 std::atomic<float> rolloffHeadroom{0.0f};
 constexpr float minimumMid = 3.0f;
-struct HDRTone { float mid, maxNits; };
+struct HDRTone {
+    float mid, maxNits;
+};
 HDRTone hdrTone(float contrast) {
     const float g = contrast > 0.1f ? contrast : 1.0f;
     void *settings = settingsGlobal ? *reinterpret_cast<void **>(settingsGlobal) : nullptr;
-    float paperWhite = settings ? *reinterpret_cast<const float *>(static_cast<const uint8_t *>(settings) + BG3MFXBuild::ImprovedDisplay::Layout::SettingsPaperWhite) : 100.0f;
+    float paperWhite = settings ? *reinterpret_cast<const float *>(static_cast<const uint8_t *>(settings) +
+                                                                   BG3MFXBuild::ImprovedDisplay::Layout::SettingsPaperWhite)
+                                : 100.0f;
     if (!(paperWhite >= 10.0f && paperWhite <= 1000.0f)) paperWhite = 100.0f;
     const float mid = std::fmax(200.0f * std::pow(8.0f / 200.0f, 1.0f / g), minimumMid);
     const float headroom = toneHeadroom.load(std::memory_order_relaxed);
@@ -193,20 +204,31 @@ void observeHeadroom(float current) {
 // BG3 rebuilds its display LUT only when a render view's stages see a state
 // change (settings, level loads). A headroom change sets each render view's
 // state-changed flag once, before its Update reads it.
-struct ViewGeneration { void *view; unsigned generation; };
+struct ViewGeneration {
+    void *view;
+    unsigned generation;
+};
 ViewGeneration viewGenerations[8];
 std::mutex viewLock;
 void renderViewUpdateHook(void *view, const void *time) {
-    if (active.load(std::memory_order_relaxed)) {
+    {
         const unsigned generation = headroomGeneration.load(std::memory_order_acquire);
         std::lock_guard<std::mutex> hold(viewLock);
         ViewGeneration *slot = nullptr;
-        for (auto &entry : viewGenerations) if (entry.view == view) { slot = &entry; break; }
+        for (auto &entry : viewGenerations)
+            if (entry.view == view) {
+                slot = &entry;
+                break;
+            }
         if (!slot) {
             // A view seen for the first time builds its tone scale with the
             // current headroom anyway. Views beyond eight (none seen) refresh
             // only on BG3's own state changes.
-            for (auto &entry : viewGenerations) if (!entry.view) { entry = {view, generation}; break; }
+            for (auto &entry : viewGenerations)
+                if (!entry.view) {
+                    entry = {view, generation};
+                    break;
+                }
         } else if (slot->generation != generation) {
             slot->generation = generation;
             static_cast<uint8_t *>(view)[BG3MFXBuild::ImprovedDisplay::Layout::RenderViewStateChanged] = 1;
@@ -239,17 +261,25 @@ void configure(CAMetalLayer *layer) {
     if (layer.colorspace != outputSpace()) layer.colorspace = outputSpace();
 }
 
-using InitView = id (*)(id, SEL, CGRect, id, int, BOOL, BOOL);
-InitView originalInitView;
-id initViewHook(id self, SEL cmd, CGRect frame, id device, int display, BOOL, BOOL vsync) {
-    id view = originalInitView(self, cmd, frame, device, display, YES, vsync);
-    if (view) configure(metalLayer(view));
-    return view;
-}
 // BG3's reads the screen's potential headroom and sets PQ (or Display P3 and
-// EDR off). This keeps bg3mfx's output and reports the mode's path.
-BOOL updateHDRStateHook(id self, SEL, BOOL) {
-    configure(metalLayer(self));
+// EDR off), every frame. While the renderer draws, this sets bg3mfx's output
+// instead and reports the mode's path.
+using UpdateHDRState = BOOL (*)(id, SEL, BOOL);
+UpdateHDRState originalUpdateHDRState;
+MTLPixelFormat nativeFormat; // the layer's, as BG3 made it
+BOOL updateHDRStateHook(id self, SEL cmd, BOOL wanted) {
+    CAMetalLayer *layer = metalLayer(self);
+    const bool ours = layer && BG3MFXRendererDraws() && !unavailable.load(std::memory_order_acquire);
+    if (ours != active.load(std::memory_order_relaxed)) {
+        if (ours)
+            nativeFormat = layer.pixelFormat;
+        else
+            layer.pixelFormat = nativeFormat;
+        active.store(ours, std::memory_order_release);
+        headroomGeneration.fetch_add(1, std::memory_order_release);
+    }
+    if (!ours) return originalUpdateHDRState(self, cmd, wanted);
+    configure(layer);
     NSScreen *screen = [self window].screen;
     if (screen) {
         observeHeadroom((float)screen.maximumExtendedDynamicRangeColorComponentValue);
@@ -259,6 +289,8 @@ BOOL updateHDRStateHook(id self, SEL, BOOL) {
     }
     return hdrLook.load(std::memory_order_relaxed);
 }
+// After a failure of the renderer: whether a frame has begun with BG3's layer.
+bool release() { return !active.load(std::memory_order_acquire); }
 
 // LSMTLView's own method, with the supported signature.
 bool supportedMethod(Class cls, SEL selector, const char *types) {
@@ -276,7 +308,6 @@ std::mutex libraryLock;
 id<MTLDevice> libraryDevice;
 id<MTLLibrary> library;
 bool libraryFailed;
-char replacementKey;
 id<MTLFunction> replacementFunction(id<MTLDevice> device, NSString *name, bool srgb, float rolloff = 0.0f, bool vivid = false) {
     std::lock_guard<std::mutex> hold(libraryLock);
     if (device != libraryDevice) {
@@ -285,7 +316,8 @@ id<MTLFunction> replacementFunction(id<MTLDevice> device, NSString *name, bool s
         library = [device newLibraryWithSource:@(BG3MFXImprovedDisplaySource) options:nil error:&error];
         if (!library && !libraryFailed) {
             libraryFailed = true;
-            BG3MFXFail([@"Improved Display could not compile its composition shader: " stringByAppendingString:error.localizedDescription ?: @"unknown error"],
+            BG3MFXFail([@"Improved Display could not compile its composition shader: "
+                           stringByAppendingString:error.localizedDescription ?: @"unknown error"],
                        nil, nil);
         }
     }
@@ -294,109 +326,81 @@ id<MTLFunction> replacementFunction(id<MTLDevice> device, NSString *name, bool s
     [constants setConstantValue:&rolloff type:MTLDataTypeFloat atIndex:1];
     [constants setConstantValue:&vivid type:MTLDataTypeBool atIndex:2];
     id<MTLFunction> function = library ? [library newFunctionWithName:name constantValues:constants error:nullptr] : nil;
-    // Marked as bg3mfx's: a specialized function lists no function constants.
-    if (function) objc_setAssociatedObject(function, &replacementKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return function;
 }
 bool hdrComposition(NSString *name) {
     return [name isEqualToString:@"CombineUI_HDR"] || [name isEqualToString:@"CombineUINo_UI_HDR"];
 }
-bool sdrComposition(NSString *name) {
-    return [name isEqualToString:@"CombineUI"] || [name isEqualToString:@"CombineUI_NoUI"];
-}
-bool compositionFunction(NSString *name) {
-    return hdrComposition(name) || sdrComposition(name);
-}
-MTLRenderPipelineDescriptor *filterPipeline(id device, MTLRenderPipelineDescriptor *desc) {
-    NSString *fragment = desc.fragmentFunction.name;
-    bool drawable = false;
-    for (NSUInteger i = 0; i < 8 && !drawable; ++i) drawable = desc.colorAttachments[i].pixelFormat == MTLPixelFormatBGR10A2Unorm;
-    // BG3 builds its drawable's pipelines (the compositions and the soft
-    // cursor) for BGR10A2Unorm or BGRA8Unorm, whichever path it started on, or
-    // RGB10A2Unorm when the launcher's HDR option is on. That path also tone
-    // maps (PPToneMap_LUT) into an RGB10A2Unorm offscreen target, so only the
-    // drawable's functions are retargeted from that format. BG3 also draws
-    // CombineUI and CombineUI_HDR into 8-bit offscreen targets (RGBA8Unorm),
-    // which keep BG3's pipeline.
-    const MTLPixelFormat target = desc.colorAttachments[0].pixelFormat;
-    const bool onDrawable = target == MTLPixelFormatBGR10A2Unorm || target == MTLPixelFormatBGRA8Unorm ||
-                            target == MTLPixelFormatRGB10A2Unorm;
-    const bool composition = compositionFunction(fragment) && onDrawable;
-    const bool cursor = [fragment isEqualToString:@"SoftCursorPS"] && onDrawable;
-    if (!composition && !cursor && !drawable) return desc;
-    MTLRenderPipelineDescriptor *changed = [desc copy];
-    for (NSUInteger i = 0; i < 8; ++i)
-        if (changed.colorAttachments[i].pixelFormat == MTLPixelFormatBGR10A2Unorm)
-            changed.colorAttachments[i].pixelFormat = MTLPixelFormatRGBA16Float;
-    if (composition || cursor) changed.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA16Float;
-    if (composition) {
-        if (id<MTLFunction> function = replacementFunction(device, fragment, false)) changed.fragmentFunction = function;
-    }
-    return changed;
-}
-
-// Each HDR composition pipeline (already bg3mfx's function, from
-// filterPipeline) gets a variant for every other combination of saturation
-// (Improved or Vivid HDR), sRGB compression (for screens that can't show P3)
-// and highlight roll-off (at each headroom step), bound in its place while the
-// mode, screen and tone scale need it. BG3's SDR image is BT.709 already and
-// never exceeds SDR white, so an SDR composition gets only its Vivid variant.
-char variantsKey;
-constexpr int looks = BG3MFXImprovedDisplayRolloffSteps + 1, variantCount = 4 * looks;
+bool sdrComposition(NSString *name) { return [name isEqualToString:@"CombineUI"] || [name isEqualToString:@"CombineUI_NoUI"]; }
+// The pipelines that draw into bg3mfx's drawable in place of BG3's. BG3 builds
+// its drawable's pipelines (the compositions and the soft cursor) for
+// BGR10A2Unorm or BGRA8Unorm, whichever path it started on, or RGB10A2Unorm when
+// the launcher's HDR option is on. That path also tone maps (PPToneMap_LUT) into
+// an RGB10A2Unorm offscreen target, so from that format only the drawable's
+// functions get versions. BG3 also draws CombineUI and CombineUI_HDR into 8-bit
+// offscreen targets (RGBA8Unorm), which keep BG3's pipeline.
+//
+// An HDR composition gets one for every combination of saturation (Improved or
+// Vivid HDR), sRGB compression (for screens that can't show P3) and highlight
+// roll-off (at each headroom step). BG3's SDR image is BT.709 already and never
+// exceeds SDR white, so an SDR composition gets Improved and Vivid. Anything
+// else only changes format. Version 0 is BG3's own pipeline.
+constexpr int looks = BG3MFXImprovedDisplayRolloffSteps + 1, variantCount = 4 * looks, sdrVariantCount = 2;
 int variantIndex(bool vivid, bool srgb, int look) { return ((vivid ? 2 : 0) + (srgb ? 1 : 0)) * looks + look; }
 int rolloffStep() {
     const float headroom = rolloffHeadroom.load(std::memory_order_relaxed);
     if (!(headroom > 0.0f)) return -1;
     int step = 0;
-    while (step + 1 < BG3MFXImprovedDisplayRolloffSteps && BG3MFXImprovedDisplayRolloffHeadroom[step + 1] <= headroom * 1.001f) ++step;
+    while (step + 1 < BG3MFXImprovedDisplayRolloffSteps && BG3MFXImprovedDisplayRolloffHeadroom[step + 1] <= headroom * 1.001f)
+        ++step;
     return step;
 }
-constexpr int sdrVariantCount = 2;
-bool claimComposition(id device, MTLRenderPipelineDescriptor *desc, id state, BG3MFXCreateRenderPipeline create) {
+NSArray<id<MTLRenderPipelineState>> *displayVersions(id<MTLDevice> device, MTLRenderPipelineDescriptor *desc) {
     NSString *fragment = desc.fragmentFunction.name;
-    const bool hdr = hdrComposition(fragment);
-    if ((!hdr && !sdrComposition(fragment)) || !objc_getAssociatedObject(desc.fragmentFunction, &replacementKey)) return false;
-    const int count = hdr ? variantCount : sdrVariantCount;
-    NSMutableArray *variants = [NSMutableArray arrayWithCapacity:count];
+    const MTLPixelFormat target = desc.colorAttachments[0].pixelFormat;
+    const bool onDrawable =
+        target == MTLPixelFormatBGR10A2Unorm || target == MTLPixelFormatBGRA8Unorm || target == MTLPixelFormatRGB10A2Unorm;
+    const bool hdr = hdrComposition(fragment), composition = (hdr || sdrComposition(fragment)) && onDrawable;
+    if (!composition && !([fragment isEqualToString:@"SoftCursorPS"] && onDrawable) && target != MTLPixelFormatBGR10A2Unorm)
+        return nil;
+    const int count = !composition ? 1 : hdr ? variantCount : sdrVariantCount;
+    NSMutableArray *versions = [NSMutableArray arrayWithCapacity:count];
     for (int index = 0; index < count; ++index) {
-        // An SDR composition's variants are {base, Vivid}.
-        const bool vivid = hdr ? index / (2 * looks) : index, srgb = hdr && index / looks % 2;
-        const int look = hdr ? index % looks : 0;
-        if (!vivid && !srgb && !look) {
-            [variants addObject:NSNull.null];
-            continue;
+        MTLRenderPipelineDescriptor *version = [desc copy];
+        version.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA16Float;
+        if (composition) {
+            const bool vivid = hdr ? index / (2 * looks) : index, srgb = hdr && index / looks % 2;
+            const int look = hdr ? index % looks : 0;
+            version.fragmentFunction =
+                replacementFunction(device, fragment, srgb, look ? BG3MFXImprovedDisplayRolloffHeadroom[look - 1] : 0.0f, vivid);
         }
-        MTLRenderPipelineDescriptor *variant = [desc copy];
-        const float rolloff = look ? BG3MFXImprovedDisplayRolloffHeadroom[look - 1] : 0.0f;
-        variant.fragmentFunction = replacementFunction(device, fragment, srgb, rolloff, vivid);
         NSError *error = nil;
-        id pipeline = variant.fragmentFunction ? (__bridge_transfer id)create(device, @selector(newRenderPipelineStateWithDescriptor:error:), variant, &error) : nil;
+        id<MTLRenderPipelineState> pipeline =
+            version.fragmentFunction ? BG3MFXRendererMakePipeline(device, version, &error) : nil;
         if (!pipeline) {
-            static std::atomic<bool> reported{false};
-            if (!reported.exchange(true))
-                BG3MFXFail([@"Improved Display could not build its composition variants; Improved HDR clips highlights at low headroom and P3 colors on sRGB screens, and the Vivid modes show the Improved modes' colors: " stringByAppendingString:error.localizedDescription ?: @"unknown error"],
+            if (!unavailable.exchange(true) && !libraryFailed)
+                BG3MFXFail([@"Improved Display is off, because it could not build its composition pipelines: "
+                               stringByAppendingString:error.localizedDescription ?: @"unknown error"],
                            nil, nil);
-            return false;
+            return nil;
         }
-        [variants addObject:pipeline];
+        [versions addObject:pipeline];
     }
-    objc_setAssociatedObject(state, &variantsKey, variants, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    return true;
+    return versions;
 }
-id substituteComposition(__unsafe_unretained id state) {
-    const bool vivid = vividLook.load(std::memory_order_relaxed), srgb = compressToSRGB.load(std::memory_order_relaxed);
-    const int step = rolloffStep();
-    if (!vivid && !srgb && step < 0) return state;
-    NSArray *variants = objc_getAssociatedObject(state, &variantsKey);
-    id variant = variants.count == variantCount      ? variants[variantIndex(vivid, srgb, step + 1)]
-                 : variants.count == sdrVariantCount ? variants[vivid ? 1 : 0]
-                                                     : nil;
-    return variant && variant != NSNull.null ? variant : state;
+int chooseVersion(int count, MTLPixelFormat target) {
+    if (target != MTLPixelFormatRGBA16Float) return 0;
+    const bool vivid = vividLook.load(std::memory_order_relaxed);
+    if (count == 1 + sdrVariantCount) return vivid ? 2 : 1;
+    return count == 1 + variantCount ? 1 + variantIndex(vivid, compressToSRGB.load(std::memory_order_relaxed), rolloffStep() + 1)
+                                     : 1;
 }
 
 // The Color Mode combo, below Refresh Rate in Video options. It applies on
 // selection; BG3's ApplyCombo does not see it.
-struct ModeText { const char *handle, *literal; };
+struct ModeText {
+    const char *handle, *literal;
+};
 void modeChanged(void *, const void *item) {
     if (!item || BG3MFXMenuItemID(const_cast<void *>(item)) != modeID) return;
     const int value = BG3MFXMenuComboSelection(item);
@@ -411,10 +415,12 @@ void modeApply(void *manager, const void *item, BG3MFXMenuApply next) {
 }
 bool makeTexts(BG3MFXMenuText &name, BG3MFXMenuText &description, ModeText n, ModeText d) {
     if (BG3MFXMenuMakeText(name, n.handle, n.literal) && BG3MFXMenuMakeText(description, d.handle, d.literal)) return true;
-    BG3MFXMenuDestroyText(name); BG3MFXMenuDestroyText(description);
+    BG3MFXMenuDestroyText(name);
+    BG3MFXMenuDestroyText(description);
     return false;
 }
 void menuBuilt(void *manager) {
+    if (BG3MFXRendererStopped() || unavailable.load()) return;
     // BG3 builds the page for the frame's HDR flag (updateHDRState:): Gamma
     // calibration in SDR, HDR sliders and calibration in HDR. Its Max Nits
     // slider (100 to 4000) has no effect: the tone scale's peak is the headroom.
@@ -427,20 +433,28 @@ void menuBuilt(void *manager) {
         return;
     }
     void *combo = BG3MFXMenuAddCombo(manager, modeID, name, description, modeChanged);
-    BG3MFXMenuDestroyText(name); BG3MFXMenuDestroyText(description);
+    BG3MFXMenuDestroyText(name);
+    BG3MFXMenuDestroyText(description);
     if (!combo) {
         BG3MFXMenuProblem(@"Could not add the Color Mode option.");
         return;
     }
-    struct ModeItem { int value; ModeText name, description; };
+    struct ModeItem {
+        int value;
+        ModeText name, description;
+    };
     const ModeItem items[] = {
-        {SDR, {"h00000000g0000g0000g0000g00000000f024", "Improved SDR"},
+        {SDR,
+         {"h00000000g0000g0000g0000g00000000f024", "Improved SDR"},
          {"h00000000g0000g0000g0000g00000000f025", "The game's SDR look, with accurate color and smooth gradients."}},
-        {VividSDR, {"h00000000g0000g0000g0000g00000000f02a", "Vivid SDR"},
+        {VividSDR,
+         {"h00000000g0000g0000g0000g00000000f02a", "Vivid SDR"},
          {"h00000000g0000g0000g0000g00000000f02b", "Improved SDR with stronger color, as saturated as the game's HDR."}},
-        {HDR, {"h00000000g0000g0000g0000g00000000f026", "Improved HDR"},
+        {HDR,
+         {"h00000000g0000g0000g0000g00000000f026", "Improved HDR"},
          {"h00000000g0000g0000g0000g00000000f027", "SDR's natural color, with highlights as bright as your screen allows."}},
-        {Vivid, {"h00000000g0000g0000g0000g00000000f028", "Vivid HDR"},
+        {Vivid,
+         {"h00000000g0000g0000g0000g00000000f028", "Vivid HDR"},
          {"h00000000g0000g0000g0000g00000000f029", "Improved HDR with the game's stronger HDR color."}}};
     for (const ModeItem &item : items) {
         if (!makeTexts(name, description, item.name, item.description)) {
@@ -448,7 +462,8 @@ void menuBuilt(void *manager) {
             return;
         }
         BG3MFXMenuAppendComboValue(combo, item.value, name, description);
-        BG3MFXMenuDestroyText(name); BG3MFXMenuDestroyText(description);
+        BG3MFXMenuDestroyText(name);
+        BG3MFXMenuDestroyText(description);
     }
     BG3MFXMenuShowComboItemDescriptions(combo);
     BG3MFXMenuComboItemsChanged(combo);
@@ -466,17 +481,17 @@ void menuBuilt(void *manager) {
 
 BOOL installImprovedDisplay(const BG3MFXFeatureContext &context, NSError **error) {
     auto fail = [&](NSString *message) {
-        if (error) *error = [NSError errorWithDomain:@"BG3MFXImprovedDisplay" code:1 userInfo:@{NSLocalizedDescriptionKey: message}];
+        if (error)
+            *error = [NSError errorWithDomain:@"BG3MFXImprovedDisplay" code:1 userInfo:@{NSLocalizedDescriptionKey : message}];
         return NO;
     };
     Class view = NSClassFromString(@"LSMTLView");
     metalLayerIvar = view ? class_getInstanceVariable(view, "metalLayer") : nullptr;
     if (!metalLayerIvar || strcmp(ivar_getTypeEncoding(metalLayerIvar), "@\"CAMetalLayer\""))
         return fail(@"BG3's render view has no Metal layer where Improved Display expects it.");
-    const SEL initSelector = sel_registerName("initWithFrame:device:display:hdr:vsync:"), stateSelector = sel_registerName("updateHDRState:");
-    const char *initTypes = "@68@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16@48i56B60B64", *stateTypes = "B20@0:8B16";
-    if (!supportedMethod(view, initSelector, initTypes) || !supportedMethod(view, stateSelector, stateTypes))
-        return fail(@"BG3's render view methods are not the supported ones.");
+    const SEL stateSelector = sel_registerName("updateHDRState:");
+    const char *stateTypes = "B20@0:8B16";
+    if (!supportedMethod(view, stateSelector, stateTypes)) return fail(@"BG3's render view methods are not the supported ones.");
     const intptr_t slide = context.slide;
     settingsGlobal = BG3MFXBuild::Active().Temporal.Settings + slide;
     // The calibration opens on paper white and contrast: its peak luminance
@@ -496,23 +511,21 @@ BOOL installImprovedDisplay(const BG3MFXFeatureContext &context, NSError **error
     if (const char *failure = BG3MFXHookEntry(Native().InitTsParams + slide, Native().InitTsParamsFirst, tsIsland,
                                               reinterpret_cast<void *>(initTsParamsHook)))
         return fail([NSString stringWithFormat:@"Could not hook BG3's tone scale: %s.", failure]);
-    if (const char *failure = BG3MFXHookEntry(Native().RenderViewUpdate + slide, Native().RenderViewUpdateFirst,
-                                              updateIsland, reinterpret_cast<void *>(renderViewUpdateHook)))
+    if (const char *failure = BG3MFXHookEntry(Native().RenderViewUpdate + slide, Native().RenderViewUpdateFirst, updateIsland,
+                                              reinterpret_cast<void *>(renderViewUpdateHook)))
         return fail([NSString stringWithFormat:@"Could not hook BG3's render view update: %s.", failure]);
-    if (!BG3MFXMetalHooksFilterRenderPipeline(filterPipeline) ||
-        !BG3MFXMetalHooksSubstitutePipelines({claimComposition, substituteComposition}))
-        return fail(@"Could not register Improved Display's pipeline hooks.");
-    originalInitView = reinterpret_cast<InitView>(class_replaceMethod(view, initSelector, (IMP)initViewHook, initTypes));
-    class_replaceMethod(view, stateSelector, (IMP)updateHDRStateHook, stateTypes);
+    if (!BG3MFXRendererChangeShaders({displayVersions, chooseVersion, nullptr, nullptr}, error)) return NO;
+    originalUpdateHDRState =
+        reinterpret_cast<UpdateHDRState>(class_replaceMethod(view, stateSelector, (IMP)updateHDRStateHook, stateTypes));
+    BG3MFXRendererOnRelease(release);
     id saved = [NSUserDefaults.standardUserDefaults objectForKey:modePreference];
     const int choice = saved ? (int)[saved integerValue] : None;
     modeChoice.store(validChoice(choice) ? choice : None);
     BG3MFXMenuOnBuilt(menuBuilt);
     BG3MFXMenuWrapApplyCombo(modeApply);
-    active.store(true);
     return YES;
 }
 
-const char *const requires[] = {"metal-hooks", "custom-menu", nullptr};
+const char *const improvedDisplayRequires[] = {"metal4-renderer", "custom-menu", nullptr};
 }
-BG3MFX_FEATURE(improvedDisplay, {"improved-display", requires, true, installImprovedDisplay, nullptr});
+BG3MFX_FEATURE(improvedDisplay, {"improved-display", improvedDisplayRequires, true, installImprovedDisplay, nullptr});

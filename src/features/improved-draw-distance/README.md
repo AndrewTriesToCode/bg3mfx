@@ -39,7 +39,7 @@ loads, settings 1 and 2 from `mov w9, #0x42480000` (50.0). The feature replaces
 both with 100 m at install, before BG3 creates its switches. Both sites are
 checked against [`SupportedBuild.h`](../../common/native/SupportedBuild.h).
 
-Implementation is in [`DrawDistance.mm`](DrawDistance.mm), installed by
+Implementation is in [`ImprovedDrawDistance.mm`](ImprovedDrawDistance.mm), installed by
 [root](../root/README.md).
 
 ## Improvement

@@ -1,7 +1,7 @@
 // Test-only fixtures for improved shadows' Load, Unload and StartRecording
 // overrides; no BG3 code or assets are linked. The
 // stage is a stand-in laid out as SupportedBuild.h describes. BG3's calls,
-// custom-pipeline-bundles and custom-render-stages are stand-ins; the fragment
+// the renderer's calls and custom-render-stages are stand-ins; the fragment
 // functions are real, compiled here on the system device.
 #import "features/improved-shadows/ShadowMask.mm"
 #include <cstdio>
@@ -15,7 +15,7 @@ void check(bool ok, const char *what) {
     if (!ok) { fprintf(stderr, "native-shadows smoke failed: %s\n", what); exit(1); }
 }
 
-// Stand-ins for custom-pipeline-bundles: each clone gets the next handle; `failAt`
+// Stand-ins for the pipeline bundles: each clone gets the next handle; `failAt`
 // makes that clone (counting from 1) fail.
 id<MTLDevice> metal;
 std::vector<std::string> bases;
@@ -25,6 +25,8 @@ size_t failAt;
 }
 id<MTLDevice> BG3MFXMetalDevice(void) { return metal; }
 void BG3MFXFail(NSString *, NSString *, NSString *) {}
+void BG3MFXRendererOnRelease(bool (*)()) {}
+bool BG3MFXRendererStopped() { return false; }
 BG3MFXProgramID BG3MFXCreateProgram(const char *base, const BG3MFXProgramStages &replace, NSError **error) {
     bases.push_back(base);
     fragments.push_back(replace.fragment);
@@ -117,7 +119,7 @@ std::vector<void *> submitRecordedBinds(void *stage) {
 void reset() {
     clonesTried = false;
     ready.store(false);
-    cloned = 0;
+    cloned.clear();
     bases.clear();
     fragments.clear();
     failAt = 0;
@@ -165,12 +167,12 @@ int main() {
         const auto mine = programs(stage);
         check(mine[0] == 0x500 && mine[11] == 0x50b, "the clones replace BG3's programs");
         const auto own = originals;
-        check(own[0] == 0x100 && own[11] == 0x10b && cloned == 1, "BG3's programs are kept");
+        check(own[0] == 0x100 && own[11] == 0x10b && cloned.size() == 1, "BG3's programs are kept");
 
         // A second stage (another view) shares the clones.
         void *other = stageAt(1);
         check(loadHook(other) && bases.size() == Programs, "the clones are made once");
-        check(programs(other) == mine && cloned == 2, "each stage gets the clones");
+        check(programs(other) == mine && cloned.size() == 2, "each stage gets the clones");
 
         // StartRecording records the G-buffer normal at fragment texture 6 on the
         // stage's list before the kernel records.
@@ -216,31 +218,31 @@ int main() {
 
         // Unload puts BG3's programs back before BG3 releases them.
         unloadHook(stage);
-        check(atUnload == own && programs(stage) == own && cloned == 1, "Unload releases BG3's own programs");
+        check(atUnload == own && programs(stage) == own && cloned.size() == 1, "Unload releases BG3's own programs");
         check(programs(other) == mine, "other stages keep their clones");
 
         // A stage whose programs differ from the clone holders' keeps BG3's,
         // and its Unload leaves them alone.
         firstOwn = 0x200;
         void *odd = stageAt(3);
-        check(loadHook(odd) && programs(odd)[0] == 0x200 && cloned == 1, "differing programs keep BG3's");
+        check(loadHook(odd) && programs(odd)[0] == 0x200 && cloned.size() == 1, "differing programs keep BG3's");
         unloadHook(odd);
-        check(atUnload[0] == 0x200 && cloned == 1, "Unload of a stage without clones changes nothing");
+        check(atUnload[0] == 0x200 && cloned.size() == 1, "Unload of a stage without clones changes nothing");
         firstOwn = 0x100;
 
         // With no stage holding the clones, a new Load's programs are taken.
         unloadHook(other);
-        check(atUnload == own && cloned == 0, "the last Unload releases BG3's programs");
+        check(atUnload == own && cloned.size() == 0, "the last Unload releases BG3's programs");
         firstOwn = 0x300;
         check(loadHook(odd) && programs(odd) == mine && originals[0] == 0x300, "a new set of programs is taken");
         unloadHook(odd);
-        check(atUnload[0] == 0x300 && cloned == 0, "and given back");
+        check(atUnload[0] == 0x300 && cloned.size() == 0, "and given back");
         firstOwn = 0x100;
 
         // A Load that fails doesn't take the clones.
         loadResult = false;
         void *third = stageAt(2);
-        check(!loadHook(third) && programs(third)[0] != mine[0] && cloned == 0, "a failed Load keeps BG3's programs");
+        check(!loadHook(third) && programs(third)[0] != mine[0] && cloned.size() == 0, "a failed Load keeps BG3's programs");
     }
     printf("native-shadows smoke passed\n");
     return 0;

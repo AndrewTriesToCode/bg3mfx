@@ -75,6 +75,36 @@ inline constexpr size_t ReaderLoaded = 0x00, ReaderData = 0x08, ReaderSize = 0x1
 // a u32 length at 8; otherwise the characters inline, length in byte 15.
 inline constexpr size_t StringLong = 0x0f, StringLength = 0x08;
 }
+// reduce-dialog-pop-in (src/features/reduce-dialog-pop-in/). Offsets, and vtable
+// slots in bytes.
+namespace ReduceDialogPopIn::Layout {
+// ecl::Character: its entity id and world. ls::TransformComponent: x, y, z.
+inline constexpr size_t CharacterEntity = 0x28, CharacterWorld = 0x30, TransformPosition = 0x10;
+// ls::Visual, as TimelineSystem::Update and CollectVirtualTextureResourceIds
+// read it: its type (the first virtual), objects with an AppliedMaterial each,
+// and attached visuals; the material's textures.
+inline constexpr uint32_t VisualType = 0x1001;
+inline constexpr size_t VisualObjects = 0x98, VisualObjectCount = 0xa4, ObjectStride = 0x10, ObjectMaterial = 0xc0, ObjectFlags = 0x89;
+inline constexpr uint8_t ObjectSkip = 0x10;
+inline constexpr size_t VisualAttachments = 0xb8, VisualAttachmentCount = 0xc4, AttachmentStride = 0x30, AttachmentUsed = 0x18;
+inline constexpr size_t MaterialTextures = 0x198, MaterialTextureCount = 0x1a4, TextureStride = 0x18, TextureId = 0x4;
+// ls::MoveableObject, which these are: its bounds, as ls::TextureCullStage passes them.
+inline constexpr size_t ObjectBounds = 0x40;
+// ls::ResourceManager's containers, one a bank; ls::VirtualTextureResource.
+inline constexpr size_t ResourceBanks = 0x28, GetResource = 0x30, ResourceTileSet = 0x21, ResourceName = 0x54;
+inline constexpr uint32_t VirtualTexture = 0x17;
+// vt::GraniteManager.
+inline constexpr size_t ManagerLock = 0x110, ManagerTileSets = 0xe0, ManagerTileSetCount = 0xec, TileSetStride = 0x1e0;
+// Granite's TileSetImplementation, IStreamingTexture, GpuCache (its tile
+// count) and ContextImplementation (its lock, and the Transcoder's free slots).
+inline constexpr size_t FindTexture = 0x08, TileWidth = 0x10, TileHeight = 0x14, TileBorder = 0x18, TileSetLevels = 0x1c, TileSetLayers = 0x28,
+    TileSetColumns = 0x84, TileSetRows = 0xbc, TileSetId = 0x100, TileSetContext = 0x108, TileSetCaches = 0xca0;
+inline constexpr size_t TextureWidth = 0x18, TextureHeight = 0x20, TextureLevels = 0x28, TextureX = 0x30, TextureY = 0x38;
+inline constexpr size_t CacheCapacity = 0x100;
+inline constexpr size_t ContextTileSets = 0x28, ContextTileSetCount = 0x30, ContextFreeSlots = 0xf0, ContextLock = 0x1714, ContextBusy = 0x1754;
+// ls graphics settings.
+inline constexpr size_t SettingsTextureQuality = 0x36;
+}
 // draw-distance (src/features/improved-draw-distance/): ls::GlobalSwitches::Reset sets
 // the size cull's full-strength distance, one per Detail Distance value, at
 // switches +0x80/+0x84/+0x88. +0x80 is the last float of the 16-byte constant
@@ -84,22 +114,24 @@ inline constexpr size_t StringLong = 0x0f, StringLength = 0x08;
 namespace ImprovedDrawDistance {
 inline constexpr size_t ResetConstantDistanceWord = 3;
 }
+// Larger texture cache (src/features/larger-texture-cache/):
+// vt::GraniteManager keeps the byte size of Granite's GPU tile cache at +0xdf0
+// (32-bit), picked by Init and OnGraphicsSettingsChange. GetOrCreateGpuCache
+// alone hands it to Granite, as a 64-bit argument.
+// Faster texture streaming (src/features/faster-texture-streaming/): how many
+// tiles Granite decodes at once, and the level and time limit of the preload of
+// a dialogue actor's textures.
 // SSAO blur fix (src/features/ssao-blur-fix/): rf::RendererCommandBuffer::
 // CompareSetAndBindConstantBuffer<ls::sb::PPSAO_Blur::blur>.
 // A changed value goes to the DynamicCB's next ring slot at once (counter
 // +0x28, slots at +0x00). With unified memory it then records op 0x08 with
 // the DynamicCB itself, and replay binds the slot of the counter at replay:
 // the frame's last write, the vertical direction, for both blur passes
-// Bind is that branch, from its
-// AddCommand setup to its `b` to the tail: `mov w21, #0x8` (the op) and
-// `str x20, [x0, #0x8]` (the record's buffer) are patched to op 0x07 and a
-// call to BindIsland, which stores the slot just written: ldr w9, [x20,
-// #0x28]; and w9, w9, #0x3; ldr x9, [x20, w9, uxtw #3]; str x9, [x0, #0x8];
-// ret. The function saved x30, and x9 is free there.
+// Bind is that branch, from its AddCommand setup to its `b` to the tail. Its
+// `str x20, [x0, #0x8]` (the record's buffer) becomes a call to
+// BG3MFXSSAOBind, which records op 0x07 with the slot just written.
 namespace SSAOBlur {
-inline constexpr size_t OpWord = 1, BufferWord = 5;
-inline constexpr uint32_t OpPatched = 0x528000f5; // mov w21, #0x7
-inline constexpr uint32_t BindIsland[] = {0xb9402a89, 0x12000529, 0xf8695a89, 0xf9000409, 0xd65f03c0};
+inline constexpr size_t BufferWord = 5;
 }
 // Ultra Performance's render scale (src/features/metalfx/ultra-performance/). BG3's
 // FSR resolution code reads render scale = Table[quality] (four floats: 1.3, 1.5,
@@ -147,13 +179,40 @@ inline constexpr size_t Bytes = 0x88;
 inline constexpr size_t Program = 0x08, DepthState = 0x10, StencilRef = 0x18, Rasterizer = 0x20, Blend = 0x28;
 }
 
-// Custom pipeline bundles (src/features/custom-pipeline-bundles/). BG3 calls
+// Custom pipeline bundles (src/features/metal4-renderer/pipeline-bundles/). BG3 calls
 // a program a shader (ShaderID, CreateShader); its pieces of a pipeline are
 // made by the functions in Build::CustomPipelineBundles. ls::Path::Path is
 // called as RenderStage::LoadEngineShader calls it, with root 1 and
 // *DefaultShaderPath.
 namespace CustomPipelineBundles {
 inline constexpr int EngineShaderRoot = 1;
+}
+// metal4-renderer: functions, vtable slots and data that are at the same place in
+// every supported build. Stages.h has the stages' vtables and Queue.h the code
+// that its stand-in relies on, also the same in each; Build::Metal4Renderer has
+// what moved.
+namespace Metal4Renderer {
+inline constexpr uintptr_t
+    // ls::GameRenderView::FinishRecording(), and the two vtable slots that hold it.
+    FinishView = 0x105f7d304, FinishViewSlot = 0x1088677c0, FinishGameViewSlot = 0x1087a05e0,
+    // ls::ShadowStageJob::ExecuteWTKernel()'s thunk, and its slot.
+    ShadowKernel = 0x105d3d46c, ShadowKernelSlot = 0x10885c788,
+    // ls::WorkerThreadBatch::WaitForCompletion(bool), and
+    // LeaveGameDrawScopeBatch::s_WorkerThreadBatch, the frame's last batch.
+    WaitForBatch = 0x1065512d4, LastFrameBatch = 0x108ac8048,
+    // rf::metal::MetalRenderer::EndBlitPass(bool).
+    EndBlitPass = 0x10645f56c,
+    // rf::metal::GPUDevice::HashPipelineDescriptor and CreatePipelineState.
+    HashPipelineDescriptor = 0x10645bf48, CreatePipeline = 0x10645c0d8,
+    // ls::SRWKernelLock::ReadLock() and ReadUnlock().
+    ReadLock = 0x106535eec, ReadUnlock = 0x10653613c,
+    // rf::tex::GetSRGBCounterpartFormat(EFormat).
+    SRGBFormat = 0x106497fec,
+    // GPUDevice::HasUnifiedMemory()'s cached answer, GlobalRenderResources::
+    // s_DefaultTransparentTextureID, _GraphicSettings and RendererBase::s_Instance.
+    UnifiedMemory = 0x108af4128, DefaultTexture = 0x108af42b8, Settings = 0x108af4118, RendererInstance = 0x108af4120,
+    // vtables of vt::GraniteManager and Graphine::Granite::Metal::MTLDevice.
+    GraniteManagerVTable = 0x1087b9960, GraniteDeviceVTable = 0x1085dc150;
 }
 // improved-display: entry hooks on two functions and one patched instruction.
 // The calibration's first phase `mov w8, #1` becomes `mov w8, #2`.
@@ -331,7 +390,9 @@ inline constexpr Island ImprovedDisplay{0xb08, 2 * 24};
 inline constexpr Island ScriptFixes{0xb38, 2 * 24};
 inline constexpr Island CASRendering{0xb68, 24};
 inline constexpr Island LuaGarbageCollection{0xb80, 24};
-inline constexpr Island All[] = {Temporal, Lua, UniformSlices, RenderScale, SSAOBlur, CustomPipelineBundles, ImprovedDisplay, ScriptFixes, CASRendering, LuaGarbageCollection};
+inline constexpr Island LargerTextureCache{0xb98, 24};
+inline constexpr Island ReduceDialogPopIn{0xbb0, 3 * 24};
+inline constexpr Island All[] = {Temporal, Lua, UniformSlices, RenderScale, SSAOBlur, CustomPipelineBundles, ImprovedDisplay, ScriptFixes, CASRendering, LuaGarbageCollection, LargerTextureCache, ReduceDialogPopIn};
 constexpr bool valid(const Island *ranges, size_t count) {
     for (size_t i=0; i<count; ++i) {
         const Island current = ranges[i];
@@ -461,6 +522,36 @@ struct Build {
         uintptr_t ResetDistanceMove;
         uint32_t ResetDistanceMoveOriginal;
     } ImprovedDrawDistance;
+    struct TextureCacheSites {
+        // GetOrCreateGpuCache's `ldr w3, [x19, #0xdf0]` (the size) and the six
+        // instructions up to `mov w2, #4`, which set every register the call
+        // to SuggestGpuCacheCreationParameters reads.
+        uintptr_t SizeLoad;
+        uint32_t SizeLoadOriginal[7];
+    } TextureCache;
+    struct TextureStreamingSites {
+        // Granite's ContextImplementation::Initialize: `mov w9, #0x40`, the tiles
+        // decoded at once when the game gives no number, and its store.
+        uintptr_t DecodeSlots;
+        uint32_t DecodeSlotsOriginal[2];
+    } TextureStreaming;
+    struct ReduceDialogPopInSites {
+        // (anonymous)::UpdateCharacterVisual, called by CharacterManager::Update,
+        // and vt::GraniteManager::UpdateSystem, called through the vtable by a job,
+        // or else by EndFrame, and ls::TextureCache::CalculateTextureLOD, called by
+        // ls::TextureCullStage; all hooked at entry.
+        uintptr_t UpdateVisual, UpdateSystem, TextureLevel;
+        uint32_t UpdateVisualFirst, UpdateSystemFirst, TextureLevelFirst;
+        // eoc::party::LEGACY_IsInParty, ecl::Character::GetTransform,
+        // ls::SRWKernelLock's ReadLock and ReadUnlock, ls::gst::Get, and Granite's
+        // CriticalSection::Enter and Leave, IsTileResident and MakeTileResident.
+        uintptr_t IsInParty, GetTransform, ReadLock, ReadUnlock, GetString, Enter, Leave, IsTileResident, MakeTileResident;
+        // ls::ResourceManager::m_ptr, the thread-local bank's descriptor, and the
+        // graphics settings' pointer.
+        uintptr_t ResourceManager, ResourceBank, Settings;
+        // The nine functions called, with their first instruction.
+        struct { uintptr_t address; uint32_t first; } Functions[9];
+    } ReduceDialogPopIn;
     struct SSAOBlurSites {
         uintptr_t Bind;
         uint32_t BindOriginal[13];
@@ -532,6 +623,19 @@ struct Build {
         uintptr_t CalibrationFirstPhase;
         uint32_t CalibrationFirstPhaseOriginal; // mov w8, #1
     } ImprovedDisplay;
+    struct Metal4RendererSites {
+        // Code of Granite's Metal back end that the renderer's stand-in queue relies
+        // on, with the FNV-1a of its bytes: MTLDevice::CreateOrGetCommandBuffer and
+        // SubmitCommandBuffer (the queue at +0x10, the buffer at +0x18, unretained);
+        // CreateTextureInternal ([queue commandBuffer], blitCommandEncoder);
+        // Initialize (the new queue goes to +0x10); MtlRingBufferUploader::Reserve
+        // (SubmitCommandBuffer, then waitUntilCompleted on the old buffer).
+        struct Code {
+            uintptr_t address;
+            size_t words;
+            uint64_t hash;
+        } Granite[4];
+    } Metal4Renderer;
     struct ShadowsSites {
         uintptr_t GetTextureSRV, SetTextureSafe;
     } Shadows;
