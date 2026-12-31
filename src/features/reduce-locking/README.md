@@ -24,7 +24,8 @@ It checks the replaced instructions at each site, the island space and branch
 reach before patching.
 
 Measured live on October 20 (Lower City, Ultra, Upscaling Off, Frame Cap 60,
-M5 Pro, two 10–30 s `procpower` windows per run, all at 60 fps):
+M5 Pro, two 10–30 s `procpower` windows per run, all at 60 fps). Dynamic Worker
+Prioritization was an earlier feature, since replaced by [Power Mode](../power-mode/README.md):
 
 | Dynamic Worker Prioritization | Slices | CPU | CPU power |
 |---|---|--:|--:|

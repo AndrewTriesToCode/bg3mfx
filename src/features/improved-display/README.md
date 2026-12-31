@@ -299,8 +299,9 @@ game on BG3's LUT shader (synthetic), that matched SDR's neutral axis within
 and gamut target (BT.709 or P3) follow its HDR/SDR mode, which is not an
 `init_TsParams` argument. Using BG3's SDR path removes that difference.
 
-The versions through the Metal 4 renderer are checked only synthetically so far; all
-results above are from the earlier Metal 3 version.
+All results above are from the earlier Metal 3 version. The versions through the Metal 4
+renderer are checked synthetically. They have run in the game since December 30, 2026,
+with no error logged, but the picture was not compared again.
 
 ## Tests
 

@@ -35,7 +35,7 @@ BG3MFX mods Baldur's Gate 3 on Mac to improve performance and reduce power usage
 
 | Feature | Description |
 | --- | --- |
-| **Metal 4 Renderer** | Draws the game with Metal 4 instead of Metal 3, spreading work that the game does on one processor core over several. The picture stays the game's own. The other GPU features, except Improved Draw Distance and Reduce Dialog Pop-in, need it, and so does Snap to Native FPS. |
+| **Metal 4 Renderer** | Draws the game with Metal 4 instead of Metal 3, spreading work that the game does on one processor core over several. The picture stays the game's own. MetalFX, Improved Shadows, Improved Display, Ambient Occlusion Blur Fix and Snap to Native FPS need it. |
 | **MetalFX Frame Generation** | Creates extra frames for smoother motion. Requires VSync set to Double or Triple Buffering. |
 | **MetalFX Spatial Upscaling** | Upscales a smaller rendered image to the final game resolution. |
 | **MetalFX Temporal Upscaling** | Builds an upscaled image from current and earlier frames; better quality than spatial. |
@@ -45,6 +45,8 @@ BG3MFX mods Baldur's Gate 3 on Mac to improve performance and reduce power usage
 | **Ambient Occlusion Blur Fix** | Fixes the game's ambient occlusion blur, which on Macs smooths only vertically, so it smooths horizontally too. |
 | **Improved Draw Distance** | Keeps small props such as lamps, sconces and clutter, and their shadows, drawn about twice as far away (up to about 85–95 m instead of 45–60 m), so they pop in less. Larger objects and level of detail are unchanged. |
 | **Reduce Dialog Pop-in** | Keeps the sharpest textures of your party and nearby characters loaded, so clothes, armor and faces are less likely to sharpen in view when a dialogue starts. |
+| **Faster Texture Streaming** | Lets the game prepare twice as many texture pieces at once, to shorten the time that surfaces stay blurry before they sharpen. |
+| **Larger Texture Cache** | On Macs with more than 16 GB of memory available to graphics, keeps more textures loaded, so fewer have to load again when you return to an area. Uses more memory: up to 8 GB for this cache instead of 2 GB. |
 | **Improved Display** | Replaces the game's Windows-style HDR with macOS EDR, which uses your screen's real brightness headroom, and adds a Color Mode option with [four looks](#color-mode). |
 
 #### Color Mode
@@ -112,7 +114,7 @@ the game when it starts, without changing the game files on disk. The runtime
 draws the game's frames with Metal 4, where it adds MetalFX upscaling, frame
 generation and the display and shadow improvements. It also uses hooks (small
 interceptors that adjust selected game operations as they run) to reduce processor
-and power use. See the
+and power use, and to keep more and sharper textures loaded. See the
 [developer documentation](docs/dev/development.md) for implementation details.
 
 ## Requirements
@@ -213,6 +215,8 @@ the environment used to launch `bg3mfx`:
 | **Ambient Occlusion Blur Fix** | `BG3MFX_FEATURE_SSAO_BLUR_FIX=0` |
 | **Improved Draw Distance** | `BG3MFX_FEATURE_IMPROVED_DRAW_DISTANCE=0` |
 | **Reduce Dialog Pop-in** | `BG3MFX_FEATURE_REDUCE_DIALOG_POP_IN=0` |
+| **Faster Texture Streaming** | `BG3MFX_FEATURE_FASTER_TEXTURE_STREAMING=0` |
+| **Larger Texture Cache** | `BG3MFX_FEATURE_LARGER_TEXTURE_CACHE=0` |
 | **Improved Display** | `BG3MFX_FEATURE_IMPROVED_DISPLAY=0` |
 | **Animation Optimizations** | `BG3MFX_FEATURE_ANIMATION_OPTIMIZATIONS=0` |
 | **Metal HUD** | `BG3MFX_FEATURE_METAL_HUD=0` removes the Show Metal HUD option. |

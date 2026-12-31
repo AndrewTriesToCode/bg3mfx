@@ -26,11 +26,14 @@ Implementation is in [`FasterTextureStreaming.mm`](FasterTextureStreaming.mm) an
 
 Not measured. Granite frees decoding slots once a frame, so at 60 fps 64 slots decode at
 most 3,840 tiles a second, and 128 slots 7,680. Reading and decoding may be slower than
-that. The cost is more of both at once, which could show as stutter.
+that. The cost is more of both at once, which could show as stutter. It has run in the
+game since December 30, 2026, without a comparison.
 
 An earlier version also changed BG3's texture preload at the start of a dialogue: its
 sharpest level, for up to 4 s. In one test in the game on 2026-12-30 the user saw less
-pop-in in dialogue, but still some. Those changes were removed, because keeping nearby
-characters' textures loaded should help without depending on a dialogue's timing.
+pop-in in dialogue, but still some. Those changes were removed:
+[Reduce Dialog Pop-in](../reduce-dialog-pop-in/README.md) keeps nearby characters' textures
+loaded instead, which does not depend on a dialogue's timing. It uses the slots that this
+feature adds, and leaves 40 free for what is on screen.
 
 The test runs the patched instruction. It is synthetic.

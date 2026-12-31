@@ -47,13 +47,14 @@ Three functions are hooked at their entry:
   the walk of BG3's own `CollectVirtualTextureResourceIds`, then where each lies in its
   Granite tile set.
 - `vt::GraniteManager::UpdateSystem`, which a job on one of BG3's worker threads runs once a
-  frame through the vtable (`EndFrame` calls it only if none has). Every half second it chooses whom to
-  keep. Each frame it looks at some of the tiles with Granite's `IsTileResident`, which also
+  frame through the vtable (`EndFrame` calls it only if none has). Every half second it chooses
+  whom to keep. Each frame it looks at some of the tiles with Granite's `IsTileResident`, which also
   marks a loaded tile as used, and asks for up to 80 missing ones with `MakeTileResident`. A tile
-  that does not come after 360 requests is left out. In one scene that was 83 of 21,064, all in two textures of characters outside the party.
-  Each had a layer whose data BG3's tile set index gives to a second texture as well; no tile without
-  one was stuck, but about half of the similar tiles beside them did load. Presumably Granite counts
-  the shared layer as loaded for only one of the two; that has not been traced.
+  that does not come after 360 requests is left out. In one scene that was 83 of 21,064, all in two textures of
+  characters outside the party. Each had a layer whose data BG3's tile set index gives to a
+  second texture as well; no tile without one was stuck, but about half of the similar tiles
+  beside them did load. Presumably Granite counts the shared layer as loaded for only one of
+  the two; that has not been traced.
 - `ls::TextureCache::CalculateTextureLOD`, with which `ls::TextureCullStage` chooses the level of an
   object's ordinary textures. It is given the object's bounds, whose address says which object it
   is, so the hook answers 0 for the chosen characters' visuals. BG3 then does the loading and the
@@ -81,11 +82,13 @@ Not measured. Seen in the game on 2026-12-31, with Frame Limit at 30, by reading
   thread, in one 2 s sample.
 - One party member's robe still sharpened in view when a dialogue started. Many of the party's
   ordinary textures were then one or two levels below the sharpest, with 0.79 GB of 2.01 GB in use.
-  That led to the third hook, and to asking for 80 tiles at a time instead of 24, the whole party together.
+  That led to the third hook, and to asking for 80 tiles at a time instead of 24, the whole
+  party together.
 - With both, the user saw no pop-in when talking to the same party member. All of the party's
   streamed textures were loaded, and the ordinary ones took 0.83 GB of 2.01 GB. Whether the streamed
   half is needed for this has not been tested: no run had only the ordinary half.
 
-Still to check: loading screens and portraits, which wait while textures are streaming.
+Still to check: loading screens and portraits, which wait while textures are streaming, and
+crowded areas, where the ordinary textures may come closer to BG3's limit.
 
 The test covers the choice, the tiles and the rotation, without BG3. It is synthetic.

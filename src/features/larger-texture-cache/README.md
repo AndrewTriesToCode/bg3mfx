@@ -53,13 +53,16 @@ The addresses are in [`SupportedBuild.h`](../../common/native/SupportedBuild.h).
 
 ## Improvement
 
-Not measured, and not yet tried in the game. Calculated: on the M5 Pro at the
-highest quality the cache holds about 273,000 tiles instead of 83,000.
+No speed or pop-in difference is measured. In the game on December 31, 2026 (M5 Pro,
+64 GB, highest quality), the cache had room for 268,488 tiles. BG3's own 2 GiB has room
+for 83,055.
 
 It can only help with textures that were shown before and dropped since, such as
 when returning to an area. It does not load a texture any sooner the first time,
-so it should not change most pop-in, dialogue close-ups included. Those are in the
-texture notes of the [rendering plan](../../../docs/dev/rendering-plan.md).
+so it should not change most pop-in by itself. It does give
+[Reduce Dialog Pop-in](../reduce-dialog-pop-in/README.md), which may fill a third of the
+cache, room for more characters. More is in the texture notes of the
+[rendering plan](../../../docs/dev/rendering-plan.md).
 
 The test checks the sizes, the layer limit and the patch's instructions, all
 synthetic. Metal on the M5 Pro also made an array texture of this shape with 28

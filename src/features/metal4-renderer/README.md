@@ -100,8 +100,9 @@ Background, measurements and rejected ideas are in the
 - Split-screen frames with MetalFX are drawn by BG3 with its FSR.
 - Checked in the game on one Mac (M5 Pro) with BG3 4.1.1.7854485. On 4.1.1.7631656
   the addresses and the checked code match, but it has not been run.
-- Since it moved here from its test build it has only run in the tests below, not in
-  the game.
+- Since it moved here from its test build it has run in the game with every feature
+  on, December 30 and 31, 2026: loading saves, walking and dialogue, with no error
+  logged. Each feature's picture was not checked again, and speed was not measured.
 
 ## Improvement
 

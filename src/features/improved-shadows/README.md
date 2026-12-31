@@ -9,6 +9,10 @@ it). It requires [custom-render-stages](../custom-render-stages/README.md) and t
 functions at the supported build's addresses, so it runs only on that build. Without
 the feature, BG3's shadows are unchanged, for comparison.
 
+The live results below are from before the move to the Metal 4 renderer. Since then the
+feature has run in the game (December 30 and 31, 2026) with no error logged, but its
+picture was not compared again.
+
 After an error of the renderer the sun shadow mask and point-light shadows are BG3's
 again until the next launch. The sun shadows still render once: the image is the same.
 

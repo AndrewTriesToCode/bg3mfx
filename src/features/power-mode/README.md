@@ -82,6 +82,22 @@ Displayed, Lower City, idle party, M5 Pro, 120 Hz with VSync, Game Mode on,
 
 Eco was measured while it still lowered texture streaming and file I/O.
 
+With the Metal 4 renderer and Eco as it is now, displayed, Lower City, standing still, M5
+Pro, 2026-12-28, BG3's background frame cap off. Single readings of 22 to 30 s; processor
+power of BG3 only:
+
+| | Power | Frame rate |
+| --- | --: | --: |
+| BG3 without BG3MFX | 18.9 W | Not measured |
+| Normal | 13.2 W | about 94 fps |
+| Low Power | 8.1 W | about 90 fps |
+| Eco | 1.45 W | about 44 fps |
+| Normal, with macOS's own Low Power Mode | 1.03 W | about 41 fps |
+
+BG3 without BG3MFX ran with Game Mode off, perhaps at a slightly different spot, so that
+row is a rough comparison. Most of its extra power was in two threads that keep polling:
+the job scheduler (3.94 W) and the server (3.24 W, against 1.11 W in Normal).
+
 Against CPU Thread Idling at the same settings, a prototype of this job system
 used about 7 to 11% less processor energy per frame. The
 [main loop plan](../../../docs/dev/main-loop-plan.md) has those runs.

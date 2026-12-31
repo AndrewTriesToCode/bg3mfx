@@ -100,6 +100,7 @@ and 2 ns with `_setjmp`, and one that raises an error 420 ns and 11 ns.
 patch in BG3.
 
 - **Error handling:** NPC and combat behavior remained normal during live play.
-- **Memory cleanup, not tested:** combat, dialogue, area changes, saving, a long
+- **Memory cleanup, not tested:** combat, area changes, saving, a long
   session, or 4.1.1.7631656 in the game (its collector code is identical).
-- The two have run together in the game, but not since they became one feature.
+- As one feature, both have run in the game (December 30 and 31, 2026), with some dialogue
+  and no error logged.
