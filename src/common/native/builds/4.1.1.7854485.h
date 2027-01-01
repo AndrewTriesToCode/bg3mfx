@@ -213,6 +213,16 @@ inline constexpr Build Steam_4_1_1_7854485 = [] {
     Set(b.Metal4Renderer.Granite, {{0x1001659bc, 30, 0x05f8e3d1d652d5c9ull}, {0x100165ca4, 4, 0xe474d1ad77a8ba4dull}, {0x1001655e4, 2, 0xd18ce196d6b35e0cull}, {0x100161c04, 8, 0xecd0ac92b301cac8ull}});
     b.Shadows.GetTextureSRV = 0x1064410cc;
     b.Shadows.SetTextureSafe = 0x10642c5c0;
+    b.NotchArea.ManagerRender = 0x1038b3128;
+    b.NotchArea.ManagerRenderFirst = 0xd10103ff;
+    b.NotchArea.ViewUpdate = 0x10777cc70;
+    b.NotchArea.ViewUpdateFirst = 0xd10203ff;
+    b.NotchArea.GetName = 0x1004d843c;
+    b.NotchArea.GetActualHeight = 0x1004d7a00;
+    b.NotchArea.GetMargin = 0x1004d7fe8;
+    b.NotchArea.SetMargin = 0x1004d7ff8;
+    b.NotchArea.GetChildrenCount = 0x100607ea8;
+    b.NotchArea.GetChild = 0x100607eb4;
     return b;
 }();
 }

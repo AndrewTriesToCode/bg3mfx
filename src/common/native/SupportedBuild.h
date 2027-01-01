@@ -219,6 +219,14 @@ inline constexpr uintptr_t
 namespace ImprovedDisplay {
 inline constexpr uint32_t CalibrationFirstPhasePatched = 0x52800048;  // mov w8, #2
 }
+// notch-area (src/features/notch-area/): Build::NotchArea has the functions.
+namespace NotchArea::Layout {
+// ui::NoesisUIManager: its view, a Noesis::IView *.
+inline constexpr size_t ManagerView = 0x70;
+// Noesis::View: its IView base (the thunks subtract 0x10) and its content.
+inline constexpr size_t ViewInterface = 0x10;
+inline constexpr size_t ViewContent = 0x20;
+}
 namespace ImprovedDisplay::Layout {
 // GraphicSettings (Temporal Settings): HDR paper white (float, nits), which
 // PostProcessStep_ComputeLUTs applies to the display LUT's output (x / 100).
@@ -392,7 +400,8 @@ inline constexpr Island CASRendering{0xb68, 24};
 inline constexpr Island LuaGarbageCollection{0xb80, 24};
 inline constexpr Island LargerTextureCache{0xb98, 24};
 inline constexpr Island ReduceDialogPopIn{0xbb0, 3 * 24};
-inline constexpr Island All[] = {Temporal, Lua, UniformSlices, RenderScale, SSAOBlur, CustomPipelineBundles, ImprovedDisplay, ScriptFixes, CASRendering, LuaGarbageCollection, LargerTextureCache, ReduceDialogPopIn};
+inline constexpr Island NotchArea{0xbf8, 2 * 24};
+inline constexpr Island All[] = {Temporal, Lua, UniformSlices, RenderScale, SSAOBlur, CustomPipelineBundles, ImprovedDisplay, ScriptFixes, CASRendering, LuaGarbageCollection, LargerTextureCache, ReduceDialogPopIn, NotchArea};
 constexpr bool valid(const Island *ranges, size_t count) {
     for (size_t i=0; i<count; ++i) {
         const Island current = ranges[i];
@@ -623,6 +632,21 @@ struct Build {
         uintptr_t CalibrationFirstPhase;
         uint32_t CalibrationFirstPhaseOriginal; // mov w8, #1
     } ImprovedDisplay;
+    // Entry hooks on BG3's UI manager render and Noesis's view update, and the
+    // Noesis calls that move the combat turn order below the notch.
+    struct NotchAreaSites {
+        // ui::NoesisUIManager::Render(this), each frame on the render thread: renders
+        // the view at Layout::ManagerView. `sub sp, sp, #0x40`.
+        uintptr_t ManagerRender;
+        uint32_t ManagerRenderFirst;
+        // Noesis::View::Update(this, double time), each frame for every view on the
+        // thread that may change its tree; it lays the tree out. `sub sp, sp, #0x80`.
+        uintptr_t ViewUpdate;
+        uint32_t ViewUpdateFirst;
+        // Noesis::FrameworkElement::GetName, GetActualHeight, GetMargin, SetMargin,
+        // and Noesis::VisualTreeHelper::GetChildrenCount and GetChild.
+        uintptr_t GetName, GetActualHeight, GetMargin, SetMargin, GetChildrenCount, GetChild;
+    } NotchArea;
     struct Metal4RendererSites {
         // Code of Granite's Metal back end that the renderer's stand-in queue relies
         // on, with the FNV-1a of its bytes: MTLDevice::CreateOrGetCommandBuffer and

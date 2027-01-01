@@ -81,6 +81,7 @@ RUNTIME_SOURCES = \
 	src/features/custom-menu/RenderViewFocus.mm \
 	src/features/custom-menu/FullscreenFit.mm \
 	src/features/custom-render-stages/CustomRenderStages.mm \
+	src/features/notch-area/NotchArea.mm \
 	src/common/native/CodePatch.mm \
 	src/common/Notice.mm \
 	src/common/ScreenTiming.mm \
