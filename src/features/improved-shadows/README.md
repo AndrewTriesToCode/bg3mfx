@@ -98,7 +98,7 @@ the camera's view. The image does not change.
 BG3 does this too, but the view it tests runs on below the ground for 1,500 m. With the
 camera looking down, an object far outside the picture can have a shadow path that
 enters that volume only underground, and BG3 draws it. This ends the volume at the
-terrain.
+terrain. BG3's own test stays, so no map ever keeps more than BG3 would.
 
 ### How it is safe
 
@@ -115,8 +115,10 @@ terrain.
   to the scene, read under the scene's own lock. Nothing is measured on the GPU or kept
   from earlier frames.
 - **BG3's own planes stay** when no terrain fits: the camera is not above it, it ends
-  somewhere under the view, it is laid out in a way the code does not know, or a cull
-  trigger is at work. Interiors without terrain therefore gain nothing.
+  somewhere under the view, or it is laid out in a way the code does not know. Interiors
+  without terrain therefore gain nothing.
+- **BG3 draws only what is inside the cull trigger's box** the camera is in, which can be a
+  whole district. Terrain in view has to lie inside that box, or BG3's planes stay.
 
 Known gap: holes. Light that reaches something through a hole has crossed the hole at the
 terrain's height, and what stands in its way shades that point as well, which is no lower
@@ -137,33 +139,43 @@ can be wrong when the view changes.
   need no other change.
 - [`ShadowReach.h`](ShadowReach.h) finds the corners of the space inside the box and the
   view, and takes the lowest terrain in it in blocks of 8 m. It then cuts that space
-  off at the floor, projects its corners along the light, and returns the sides of their
-  outline, 0.5 m and 2.5% of the map's width further out for the shadow filters. BG3's
-  list holds 11 planes: near, far and the nine longest sides. Leaving sides out only
-  keeps more objects.
+  off at the floor, projects its corners along the light, and adds the sides of their
+  outline to BG3's planes, 0.5 m and 2.5% of the map's width further out for the shadow
+  filters. The list holds 11 planes and BG3 uses 7 to 10, so the longest sides go in
+  first, without those that only repeat a side of the box. Leaving sides out only keeps
+  more objects. Replacing BG3's planes instead kept a third more objects than BG3 in a
+  room high above the harbour, and cost 3% of the frame rate.
 - The heights are `ls::Terrain`'s own, a metre apart, which `TerrainPatch::UpdateBound`
-  reads for its bounds.
+  reads for its bounds. The terrain's place is the transform in its `ls::TerrainRO`; a
+  terrain whose place and size do not give BG3's own bounds is not used. Ceilings are
+  terrains turned upside down, and are not used either.
 
 ### Improvement
 
-Measured in the game on January 1, 2027, before the checks for fading, shadowless and
-overlapping terrain were added, displayed, M5 Pro, BG3 4.1.1.7854485: one combat
-save in Baldur's Gate, still camera, 1505×847 to 2560×1440 with MetalFX Temporal, Frame
+Measured in the game on January 1, 2027, displayed, M5 Pro, BG3 4.1.1.7854485: five saves
+in Baldur's Gate, still camera, 1505×847 to 2560×1440 with MetalFX Temporal, Frame
 Generation off, VSync lifted for the test. On and off took turns in one run, three
 seconds at a time:
 
-| | Off | On |
-| --- | --- | --- |
-| Frame rate | 87.2 fps | 93.3 fps |
-| Frame time | 11.46 ms | 10.71 ms |
-| Processor energy a frame | 86 mJ | 77 mJ |
-| Objects kept, farthest map | 3,262 | 1,062 |
-| Objects kept, third map | 1,033 | 476 |
-| That map's cull job, farthest map | 0.80 ms | 0.45 ms |
+| View | Off | On | Objects kept, farthest map |
+| --- | --- | --- | --- |
+| Combat on a stairway | 88.3 fps | 94.5 fps | 3,255 → 1,137 |
+| Lower City square | 84.0 fps | 91.7 fps | 5,199 → 2,989 |
+| The same, low camera | 72.3 fps | 77.0 fps | 5,028 → 2,737 |
+| Bloomridge Park | 79.3 fps | 81.3 fps | 3,726 → 3,139 |
+| The same, low camera | 75.2 fps | 78.7 fps | 3,783 → 2,649 |
+| Behind a roof, low camera | 72.8 fps | 74.3 fps | 2,709 → 2,008 |
+| Upper floor above the harbour | 82.3 fps | 82.5 fps | 2,585 → 2,584 |
+| The same, low camera | 102.7 fps | 102.3 fps | 2,184 → 2,185 |
 
-Screenshots with it on and off differed no more than two with it off, in this view, close
-up and zoomed out. Not tested: other areas, interiors, cutscenes, and how a moving camera
-looks.
+The gain is largest where the ground in view is level. Above the harbour the floor is the
+sea bed, 50 m down, and nothing is gained.
+
+In all eight views no patch of the picture was brighter in every screenshot with it on
+than in any with it off. In one captured Lower City frame, replayed with the same plane
+code (synthetic, floors of 23.2 and 17.7 m), no shadow map texel that a shader can read
+changed, and triangles fell by 41% and 31%. Not tested: other regions of the game,
+cellars and caves, cutscenes, and how a moving camera looks.
 
 `shadow-culling-smoke` (synthetic, CPU only) checks 400 random cameras, suns and hilly
 terrains: no point between the sun and something in sight is left out. It fails with a
