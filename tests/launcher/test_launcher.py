@@ -139,6 +139,26 @@ class LauncherTests(unittest.TestCase):
             self.assertTrue(executable.is_symlink())
             self.assertEqual(Path(os.readlink(executable)), LAUNCHER.resolve())
 
+    def test_starting_corrects_the_version_of_the_app_that_links_here(self):
+        # The home folder is a temporary one, and the refused game never starts.
+        with tempfile.TemporaryDirectory() as home:
+            folder = Path(home) / "Applications"
+            self.run_launcher("install-app", "--to", str(folder))
+            plist, link = (folder / "BG3MFX.app/Contents" / name for name in ("Info.plist", "MacOS/bg3mfx"))
+            current = plistlib.loads(plist.read_bytes())
+            old = {**current, "CFBundleShortVersionString": "0.0.1", "CFBundleVersion": "0.0.1"}
+
+            def start(*options):
+                plist.write_bytes(plistlib.dumps(old))
+                self.run_launcher(*options, "--game", str(Path(home) / "none.app"), env={"CFFIXED_USER_HOME": home})
+                return plistlib.loads(plist.read_bytes())
+
+            self.assertEqual(start(), current)
+            self.assertEqual(start("--dry-run"), old)
+            link.unlink()
+            link.symlink_to("/another/bg3mfx")
+            self.assertEqual(start(), old)
+
     def test_homebrew_layout_finds_runtime_and_links_the_opt_path(self):
         project = LAUNCHER.parents[2]
         with tempfile.TemporaryDirectory() as root:

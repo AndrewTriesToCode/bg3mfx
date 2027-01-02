@@ -353,6 +353,32 @@ static int installApp(NSString *directory) {
     return 0;
 }
 
+// `brew upgrade` updates the command the app links to, but can't write to the
+// app, so its Info.plist keeps the version that created it. Correct that in
+// each app that links to this command. The app works without it, so a failure
+// (an app the user can't write to) is ignored.
+static void refreshAppVersion(void) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSString *command = stableExecutable();
+    NSString *name = [AppName stringByAppendingPathExtension:@"app"];
+    NSMutableOrderedSet<NSString *> *apps = [NSMutableOrderedSet orderedSetWithObject:
+        [[NSHomeDirectory() stringByAppendingPathComponent:@"Applications"] stringByAppendingPathComponent:name]];
+    for (NSURL *url in [NSWorkspace.sharedWorkspace URLsForApplicationsWithBundleIdentifier:LauncherBundleID])
+        [apps addObject:url.path];
+    for (NSString *app in apps) {
+        NSString *link = [files destinationOfSymbolicLinkAtPath:[app stringByAppendingPathComponent:@"Contents/MacOS/bg3mfx"] error:nil];
+        if (![link isEqualToString:command]) continue;
+        NSURL *plist = [NSURL fileURLWithPath:[app stringByAppendingPathComponent:@"Contents/Info.plist"]];
+        NSMutableDictionary *info = [[NSDictionary dictionaryWithContentsOfURL:plist error:nil] mutableCopy];
+        if (![info[@"CFBundleIdentifier"] isEqual:LauncherBundleID] ||
+            ([info[@"CFBundleShortVersionString"] isEqual:@BG3MFX_VERSION] && [info[@"CFBundleVersion"] isEqual:@BG3MFX_VERSION])) continue;
+        info[@"CFBundleShortVersionString"] = info[@"CFBundleVersion"] = @BG3MFX_VERSION;
+        // The app's own date tells Finder and LaunchServices to read it again.
+        if ([info writeToURL:plist error:nil])
+            [files setAttributes:@{NSFileModificationDate: NSDate.date} ofItemAtPath:app error:nil];
+    }
+}
+
 // Homebrew can't ask questions or write outside its prefix while installing,
 // so the first interactive run in Terminal offers the app instead, once.
 static void offerApp(void) {
@@ -411,6 +437,7 @@ int main(int argc, const char *argv[]) {
         }
         if ([command isEqualToString:@"install-app"]) return installApp(destination);
         if (!appMode && !dryRun) offerApp();
+        if (!dryRun) refreshAppVersion();
         return launch(game, dryRun);
     }
 }

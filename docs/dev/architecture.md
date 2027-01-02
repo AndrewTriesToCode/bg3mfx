@@ -134,7 +134,8 @@ launch-time injection; it does not alter the app bundle.
 - `src/launcher/` and `packaging/homebrew/`: the player launcher and formula.
   `src/launcher/Icon.m` draws BG3MFX.app's icon at build time
   (`build/bin/BG3MFX.icns`, installed to `share/bg3mfx/`); `install-app` copies
-  it into the app.
+  it into the app. Each start corrects the version in the app's `Info.plist`, which
+  `brew upgrade` can't write to.
 - `tests/`: feature, common, integration, and launcher checks. Python package
   markers keep recursive discovery working with `make test-python`.
 - `tools/launch/`, `tools/reference/`, `tools/release/`, and `tools/build/`: development
