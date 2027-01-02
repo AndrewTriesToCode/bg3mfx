@@ -14,15 +14,17 @@ feature has run in the game (December 30 and 31, 2026) with no error logged, but
 picture was not compared again.
 
 After an error of the renderer the sun shadow mask and point-light shadows are BG3's
-again until the next launch. The sun shadows still render once: the image is the same.
+again until the next launch. The sun shadows still render once, and shadow culling goes
+on: the image is the same.
 
-It has three parts, installed together by
+It has four parts, installed together by
 [`ImprovedShadows.mm`](ImprovedShadows.mm):
 
 | Part | Files | What it changes |
 | --- | --- | --- |
 | [Single sun shadow pass](#single-sun-shadow-pass) | [`DuplicateShadowFix.*`](DuplicateShadowFix.mm) | The sun shadow maps render once per frame instead of twice. |
 | [Sun shadow mask](#sun-shadow-mask) | [`ShadowMask.*`](ShadowMask.mm), [`ImprovedShadowsShader.h`](ImprovedShadowsShader.h) | No terrain seams, diamond patches or low-resolution darkening in sun shadows. |
+| [Shadow culling](#shadow-culling) | [`ShadowCulling.*`](ShadowCulling.mm), [`ShadowReach.h`](ShadowReach.h) | Objects whose sun shadow can't land on anything in view are not drawn into the shadow maps. |
 | [Point-light shadows](#point-light-shadows) | [`PointLightShadowFix.*`](PointLightShadowFix.mm) | No black wedges around torches, hearths and other shadowed point lights. |
 
 ![The same room without and with Improved Shadows: the black wedges around a torch-bearer are gone, and the hearth's light fills its arch.](comparison.jpg)
@@ -85,6 +87,87 @@ shadows feature's duplicate fix, which removed the same pass. That fix
 measured 73.9 to 86.0 fps and HUD GPU time 14.0 to 11.75 ms (displayed, M5
 Pro, BG3 4.1.1.7631656, Ultra, Upscaling Off, windowed, same save and
 camera), with shadow passes 10 to 5 per frame.
+
+## Shadow culling
+
+### Behavior
+
+Each of the four sun shadow maps leaves out the objects that can't shade anything in
+the camera's view. The image does not change.
+
+BG3 does this too, but the view it tests runs on below the ground for 1,500 m. With the
+camera looking down, an object far outside the picture can have a shadow path that
+enters that volume only underground, and BG3 draws it. This ends the volume at the
+terrain.
+
+### How it is safe
+
+- **Terrain hides what is under it.** From above, nothing beneath an unbroken sheet can
+  be seen, and the sheet throws a shadow itself. The lowest height of one terrain under
+  the view is the floor. Each terrain is taken alone, since the camera can see in where
+  two of them meet or lie above each other; the highest floor counts.
+- **Only solid terrain counts.** BG3 fades terrain between the camera and the party: 194
+  of the 753 terrains in its levels can fade, such as the roofs of caves and cellars. A
+  fade changes an opacity and no other mark, so it is looked up for the terrain and its
+  parents the way BG3 does. Terrain that is fading, not drawn in the view, or set to throw
+  no shadow (11 terrains) counts as missing.
+- **Everything is from the same frame,** on the CPU: the camera, and the terrains attached
+  to the scene, read under the scene's own lock. Nothing is measured on the GPU or kept
+  from earlier frames.
+- **BG3's own planes stay** when no terrain fits: the camera is not above it, it ends
+  somewhere under the view, it is laid out in a way the code does not know, or a cull
+  trigger is at work. Interiors without terrain therefore gain nothing.
+
+Known gap: holes. Light that reaches something through a hole has crossed the hole at the
+terrain's height, and what stands in its way shades that point as well, which is no lower
+than the floor. But when the hole is at the edge of the picture, that point can lie just
+outside it. Sunlight on something deep in such a hole could then miss a shadow. This has
+not been seen, or looked for, in the game.
+
+Two other floors were tried and dropped. The lowest object in view is far too low: the sky,
+water and foundations under the ground count as in view. The depth of an earlier frame
+can be wrong when the view changes.
+
+### Implementation
+
+- [`ShadowCulling.mm`](ShadowCulling.mm) replaces the vtable entry of
+  `ls::ShadowCullStage`'s job. By then `CascadedShadowBufferStage::StartRecording` has
+  put the map's planes in the stage: the box's four sides, near and far, and the camera
+  planes that face away from the sun. BG3's cull copies them from there, so new planes
+  need no other change.
+- [`ShadowReach.h`](ShadowReach.h) finds the corners of the space inside the box and the
+  view, and takes the lowest terrain in it in blocks of 8 m. It then cuts that space
+  off at the floor, projects its corners along the light, and returns the sides of their
+  outline, 0.5 m and 2.5% of the map's width further out for the shadow filters. BG3's
+  list holds 11 planes: near, far and the nine longest sides. Leaving sides out only
+  keeps more objects.
+- The heights are `ls::Terrain`'s own, a metre apart, which `TerrainPatch::UpdateBound`
+  reads for its bounds.
+
+### Improvement
+
+Measured in the game on January 1, 2027, before the checks for fading, shadowless and
+overlapping terrain were added, displayed, M5 Pro, BG3 4.1.1.7854485: one combat
+save in Baldur's Gate, still camera, 1505×847 to 2560×1440 with MetalFX Temporal, Frame
+Generation off, VSync lifted for the test. On and off took turns in one run, three
+seconds at a time:
+
+| | Off | On |
+| --- | --- | --- |
+| Frame rate | 87.2 fps | 93.3 fps |
+| Frame time | 11.46 ms | 10.71 ms |
+| Processor energy a frame | 86 mJ | 77 mJ |
+| Objects kept, farthest map | 3,262 | 1,062 |
+| Objects kept, third map | 1,033 | 476 |
+| That map's cull job, farthest map | 0.80 ms | 0.45 ms |
+
+Screenshots with it on and off differed no more than two with it off, in this view, close
+up and zoomed out. Not tested: other areas, interiors, cutscenes, and how a moving camera
+looks.
+
+`shadow-culling-smoke` (synthetic, CPU only) checks 400 random cameras, suns and hilly
+terrains: no point between the sun and something in sight is left out. It fails with a
+floor that is a metre too high.
 
 ## Sun shadow mask
 

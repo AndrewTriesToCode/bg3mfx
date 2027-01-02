@@ -326,7 +326,7 @@ only for a feature that adds options to it.
 - `src/features/improved-shadows/`: Improved Shadows
   (`BG3MFX_FEATURE_IMPROVED_SHADOWS=1`, requires custom-render-stages
   and metal4-renderer; native, since it calls BG3
-  functions). `ImprovedShadows.mm` registers the feature and installs three
+  functions). `ImprovedShadows.mm` registers the feature and installs four
   parts:
 - `src/features/improved-shadows/DuplicateShadowFix.*`: it registers bg3mfx's
   own stage lists with custom-render-stages for the Game, Player and
@@ -349,6 +349,13 @@ only for a feature that adds options to it.
     `SetTextureSafe` binds BG3's transparent default texture, and the
     shader drops the normal offset for that frame.
 
+- `src/features/improved-shadows/ShadowCulling.*`, `ShadowReach.h`: wraps
+  `ls::ShadowCullStage`'s job through its vtable entry. Before BG3 culls a sun
+  shadow map it replaces the map's planes by the outline, along the light, of what
+  the camera can see of the map's box above the terrain. The floor comes from the
+  heights of the scene's `ls::Terrain`s, read in the same frame under the scene's
+  lock. Terrain that is fading, hidden or throws no shadow does not count, and
+  BG3's planes stay when no single terrain lies under the whole view.
 - `src/features/improved-shadows/PointLightShadowFix.*`: point lights no
   longer throw straight-edged black wedges from their own shadow faces. BG3
   draws each tetrahedron face over half the light's tile without the clip
