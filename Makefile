@@ -1,4 +1,4 @@
-VERSION ?= 0.10.0
+VERSION ?= 1.0.0
 PREFIX ?= /usr/local
 BIN_DIR ?= build/bin
 EVIDENCE_DIR ?= build/evidence
