@@ -4,7 +4,7 @@ Technical name: `custom-menu`.
 
 There is no flag of its own: it is enabled by the features that require it
 (metal-hud, metalfx, max-frame-rate, improved-display, power-mode and notch-area). It needs the
-supported ARM64 executable. It also repairs two BG3 Video settings bugs
+supported ARM64 executable. It also repairs four BG3 Video settings problems
 (below).
 
 ## Behavior
@@ -27,15 +27,35 @@ focus back.
 BG3's Borderless mode is macOS full screen. On a MacBook with a notch, with
 the game's "Scale to fit below built-in camera" off, it started with the
 bottom of the picture off screen until a resolution change: BG3 sizes the
-window to the whole screen, notch strip included (1728×1117 pt on a 14-inch
+window to the whole screen, notch strip included (1728×1117 pt on a 16-inch
 MacBook Pro), and macOS's full-screen transition keeps that height but puts
 the top under the notch, 33 pt down. custom-menu gives the window the frame
-below the notch (1728×1084 pt), as a resolution change does. With Scale to
-fit on, the window is not moved: macOS scales the whole full-screen space
-below the camera, with bars at the sides, and BG3's 16:10 picture is
-stretched to the window's height (not repaired).
-With [notch-area](../notch-area/README.md) on, the window is not in macOS
-full screen on a notched screen, so this repair does not apply there.
+below the notch (1728×1084 pt), as a resolution change does.
+
+Borderless also keeps the shape of the chosen resolution. BG3 draws a picture
+of that size and stretches it over the window, and the space below the notch
+is not the shape of any resolution it lists: 16:10 was stretched by 0.4%, and
+others by much more. The window now gets the largest frame with the picture's
+shape, at the bottom of the screen and centered, and the rest is black: 4 pt
+above a 16:10 picture on a 16-inch MacBook Pro. With Scale to fit on, macOS scales
+the whole full-screen space below the camera, and the picture keeps its shape
+in it. Fullscreen and Windowed are as before. On a MacBook's own display,
+[notch-area](../notch-area/README.md) takes over from this repair for most resolutions.
+
+### Empty Resolution repair
+
+After another Aspect Ratio, Resolution often showed nothing. BG3 fills the list
+anew and chooses an entry, but the drop-down, whose old entry is gone, also
+sends that nothing is selected, and BG3 applied that last. custom-menu does not
+let a drop-down choose nothing, so BG3's choice stays.
+
+### Native aspect ratio
+
+BG3 lists resolutions by their exact ratio, and macOS rounds the sizes of scaled
+modes, so a 16-inch MacBook Pro's own shape came as five ratios (1728:1117,
+1168:755, 82:53, 1496:967 and 2056:1329). They are now one, "Native", for the
+mode that macOS marks as the display's native one; on a 16:9 display that is 16:9.
+Ratios of other shapes are as BG3 lists them.
 
 ## Implementation
 
@@ -65,12 +85,32 @@ sheet or modal window open. If a different view is set, it stops tracking the
 old one without keeping it alive.
 
 [`FullscreenFit.mm`](FullscreenFit.mm), installed with custom-menu, is the
-fit repair: after `NSWindowDidEnterFullScreenNotification` (and
-`NSWindowDidMoveNotification`), a full-screen `LSWindow` whose bottom is
-below its screen gets the screen's frame up to the bottom of
-`auxiliaryTopLeftArea` (the areas beside the camera housing). The safe area
-reports no notch with Scale to fit on, and the visible frame still excludes
-the menu bar when the transition ends, so neither is used.
+fit repair. After `NSWindowDidEnterFullScreenNotification`, and when the
+window moves or is resized later (a resolution change), it sets the frame of a
+full-screen `LSWindow`. The picture's size is `LSMTLView`'s `fakeWidth` and
+`fakeHeight`, which BG3 sets only in Borderless. The space is the
+screen's frame up to the bottom of `auxiliaryTopLeftArea` (the areas beside the
+camera housing), or the whole frame when the safe area reports no notch. In
+Fullscreen only a window whose bottom is below its screen is moved.
+
+BG3 scales the mouse position to its view, so clicks follow the picture. Its
+own way to keep the cursor in the view assumes a window at the screen's top left
+corner, so beside a black bar the cursor would jump; the view's mouse-moved and
+dragged methods are wrapped to move it to the nearest position in the picture.
+macOS then ignores the mouse for 0.25 s. The wrapper ends that at once, also after
+BG3's own move, so that the cursor slides along the edge. In notch-area's window it also
+keeps the cursor out of the black above a 16:10 picture.
+
+[`ComboSelection.mm`](ComboSelection.mm), installed with custom-menu, is the
+empty Resolution repair: an entry hook on
+`gui::VMComboBoxSetting::SetFromUISelectedItem` that passes an item through and
+drops null.
+
+[`AspectRatios.mm`](AspectRatios.mm), installed with custom-menu, makes the
+Native ratio. An entry hook on `ecl::VideoOptionsManager::AddAspectRatioOptions`
+first merges the resolutions in the manager's own lists, which every menu and
+Apply read, then fills the combo again with the new name. It looks up the ratio
+in use by its resolution, since BG3 does so by the exact ratio.
 
 ## Improvement
 
@@ -80,4 +120,7 @@ the Video menu stayed responsive after fullscreen settings changes
 re-checked live.
 The fit repair showed the
 whole picture at startup with Scale to fit off (user-confirmed November 7,
-2026, 14-inch MacBook Pro, BG3 4.1.1.7631656).
+2026, 16-inch MacBook Pro, BG3 4.1.1.7631656).
+Keeping the picture's shape, the empty Resolution repair and the Native ratio were
+user-confirmed in the game January 1, 2027 (BG3 4.1.1.7854485), on a 16-inch MacBook
+Pro and on a Studio Display.

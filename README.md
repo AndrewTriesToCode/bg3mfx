@@ -64,9 +64,10 @@ BG3MFX mods Baldur's Gate 3 on Mac to improve performance and reduce power usage
 | --- | --- |
 | **Metal HUD** | Shows Apple's on-screen performance overlay. |
 | **Snap to Native FPS** | Keeps Max Frame Rate on rates your display shows evenly, such as 120, 80, 60, 48, 40 and 30 on ProMotion, and paces frames to it. |
-| **Video Options Menu Fix** | Fixes a base game bug that can make the video menu unresponsive in fullscreen. |
+| **Notch Area** | On MacBooks with a notch, lets the game use the whole screen, including the strip beside the notch, and moves the game's menus and other UI out from behind it. Pick **Native** under **Aspect Ratio** in Options → Video. Other shapes such as 16:10 stay below the notch. |
+| **Video Options Menu Fix** | Fixes base game bugs that can make the video menu unresponsive in fullscreen, or leave **Resolution** empty after you change **Aspect Ratio**. |
 | **Borderless Refresh Rate Fix** | Fixes a base game bug that limits a borderless window to the refresh rate chosen for fullscreen. Part of the Metal 4 Renderer. |
-| **Borderless Notch Fix** | Fixes a base game bug that starts borderless mode on a MacBook with a notch with the bottom of the picture off screen until the resolution is changed. |
+| **Borderless Notch Fix** | Fixes a base game bug that starts borderless mode on a MacBook with a notch with the bottom of the picture off screen until the resolution is changed, and one that stretches the picture in borderless mode. |
 | **Character Creation Crash Fix** | Fixes a base game bug that can freeze or crash the game when entering character creation at certain screen resolutions. Part of the Metal 4 Renderer. |
 | **Script Fixes** | Fixes bugs in 95 of the game's own script files, 90 of them for NPC behavior, and speeds up three often-used spell checks. It changes gameplay: for example, enemies can now use weapon actions such as Topple, so expect tougher fights. Files that another mod replaces are left alone. See the [full list of fixes](src/features/script-fixes/README.md). |
 
@@ -182,6 +183,7 @@ the environment used to launch `bg3mfx`:
 | **Larger Texture Cache** | `BG3MFX_FEATURE_LARGER_TEXTURE_CACHE=0` |
 | **Improved Display** | `BG3MFX_FEATURE_IMPROVED_DISPLAY=0` |
 | **Animation Optimizations** | `BG3MFX_FEATURE_ANIMATION_OPTIMIZATIONS=0` |
+| **Notch Area** | `BG3MFX_FEATURE_NOTCH_AREA=0` |
 | **Metal HUD** | `BG3MFX_FEATURE_METAL_HUD=0` removes the Show Metal HUD option. |
 | **Snap to Native FPS** | `BG3MFX_FEATURE_MAX_FRAME_RATE=0` removes the option. |
 | **Script Fixes** | `BG3MFX_FEATURE_SCRIPT_FIXES=0` |
