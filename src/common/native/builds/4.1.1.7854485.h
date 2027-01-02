@@ -218,6 +218,15 @@ inline constexpr Build Steam_4_1_1_7854485 = [] {
     Set(b.Metal4Renderer.Granite, {{0x1001659bc, 30, 0x05f8e3d1d652d5c9ull}, {0x100165ca4, 4, 0xe474d1ad77a8ba4dull}, {0x1001655e4, 2, 0xd18ce196d6b35e0cull}, {0x100161c04, 8, 0xecd0ac92b301cac8ull}});
     b.Shadows.GetTextureSRV = 0x1064410cc;
     b.Shadows.SetTextureSafe = 0x10642c5c0;
+    b.Shadows.CullJobSlot = 0x10886f9d0;
+    b.Shadows.CullJob = 0x1061353f4;
+    b.Shadows.GetCamera = 0x102f0fd58;
+    b.Shadows.ReadLock = 0x106535eec;
+    b.Shadows.ReadUnlock = 0x10653613c;
+    Set(b.Shadows.GetFade, {0x102f9cf44, 0x102f9d0d0});
+    b.Shadows.GetCullTrigger = 0x105dbf69c;
+    Set(b.Shadows.CullingFunctions, {{0x1061353f4, 0xd10183ff}, {0x102f0fd58, 0xd10143ff}, {0x106535eec, 0xd10103ff}, {0x10653613c, 0xd10103ff},
+        {0x102f9cf44, 0xd100c3ff}, {0x102f9d0d0, 0xd100c3ff}, {0x105dbf69c, 0xd10143ff}});
     b.NotchArea.ManagerRender = 0x1038b3128;
     b.NotchArea.ManagerRenderFirst = 0xd10103ff;
     b.NotchArea.ViewUpdate = 0x10777cc70;

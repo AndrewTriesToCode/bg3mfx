@@ -63,6 +63,7 @@ RUNTIME_SOURCES = \
 	src/features/improved-shadows/ShadowMask.mm \
 	src/features/improved-shadows/PointLightShadowFix.mm \
 	src/features/improved-shadows/DuplicateShadowFix.mm \
+	src/features/improved-shadows/ShadowCulling.mm \
 	src/features/improved-display/ImprovedDisplay.mm \
 	src/features/ssao-blur-fix/SSAOBlurFix.mm \
 	src/features/power-mode/JobSystem.cpp \
@@ -114,7 +115,7 @@ $(BIN_DIR)/uniform-lock-sim: tools/probes/uniform_lock_sim.cpp | $(BIN_DIR)
 # The renderer's tests draw made-up frames with Metal's API and shader
 # validation on. They and the runtime test need a Mac with Metal 4.
 RENDERER_TESTS = frame barrier granite queue queue_compare metalfx shaders shadow_mask
-TESTS = supported-build power-mode scripting-engine-improvements root custom-render-stages stage-lists pipeline-bundles duplicate-shadow-fix improved-shadows native-shadows shadow-mask-release improved-display display-pipelines ssao-blur-fix improved-draw-distance larger-texture-cache faster-texture-streaming reduce-dialog-pop-in animation-optimizations temporal-jitter cas-rule metalfx-options
+TESTS = supported-build power-mode scripting-engine-improvements root custom-render-stages stage-lists pipeline-bundles duplicate-shadow-fix improved-shadows shadow-culling native-shadows shadow-mask-release improved-display display-pipelines ssao-blur-fix improved-draw-distance larger-texture-cache faster-texture-streaming reduce-dialog-pop-in animation-optimizations temporal-jitter cas-rule metalfx-options
 METAL_CHECKS = MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1
 .PHONY: $(TESTS:%=run-%) $(RENDERER_TESTS:%=run-renderer-%)
 
@@ -151,6 +152,9 @@ clean-evidence:
 
 $(BIN_DIR)/improved-shadows-smoke: tests/features/improved-shadows/improved_shadows_smoke.mm src/features/improved-shadows/ImprovedShadowsShader.h | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) $< -framework Foundation -framework Metal -o $@
+
+$(BIN_DIR)/shadow-culling-smoke: tests/features/improved-shadows/shadow_culling_smoke.cpp src/features/improved-shadows/ShadowReach.h | $(BIN_DIR)
+	$(CXX) $(CPPFLAGS) -std=c++17 -O2 -Wall -Wextra $< -o $@
 
 $(BIN_DIR)/improved-display-smoke: tests/features/improved-display/improved_display_smoke.mm src/features/improved-display/ImprovedDisplayShader.h | $(BIN_DIR)
 	$(CXX) $(CXXFLAGS) $< -framework Foundation -framework Metal -o $@

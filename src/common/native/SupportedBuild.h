@@ -278,6 +278,37 @@ inline constexpr size_t Programs = 0x2198, Current = 0x2190;
 inline constexpr size_t RecordingEnabled = 0x18;
 inline constexpr size_t SceneGraphOwner = 0x10;
 inline constexpr size_t List = 0x30;
+// Shadow culling. ls::ShadowCullStage, one for each sun shadow map, and its job
+// (a base at +0xd0): the render frame, which map (0 to 3), and the planes that
+// CascadedShadowBufferStage::StartRecording sets and Cull copies: the map's four
+// sides, near and far, then the camera planes that face away from the sun; 11
+// at most, inside where n.p + w >= 0.
+inline constexpr size_t CullJob = 0xd0, CullFrame = 0x08, CullCascade = 0x1f4, CullPlanes = 0x230, CullPlaneCount = 0x2e0;
+// The render frame: its kind (0 and 1 are drawn with a scene), view and scene.
+inline constexpr size_t FrameKind = 0x2268, FrameView = 0x21d8, FrameScene = 0x2b80;
+// The view's camera entity and world; ls::CameraComponent's rf::CameraController:
+// its planes in world space, and the virtual that returns its position.
+inline constexpr size_t ViewCamera = 0x308, ViewWorld = 0x310, ComponentCamera = 0x08, CameraPlanes = 0x200, CameraPosition = 10;
+// ls::Scene: whether it is in use, its lock, and the group of its ls::TerrainROs
+// (ls::SceneCullData): the objects, and for each the kinds of frame it is drawn in.
+inline constexpr size_t SceneReady = 0x08, SceneLock = 0x40, SceneTerrains = 0xb40, GroupObjects = 0x160, GroupFlags = 0x170;
+inline constexpr uint32_t DrawnIn[] = {0x200, 0x400}; // by FrameKind
+inline constexpr uint32_t CastsSunShadow = 0x1e;      // one for each of the four maps
+// Planes that a cull trigger adds to what the camera sees, as CullStage's kernel
+// reads them: the trigger's entity and world, and the component's switch.
+inline constexpr size_t FrameCullTrigger = 0x2328, TriggerEntity = 0x20, TriggerWorld = 0x28, TriggerActive = 0x60;
+// ls::Visual, which ls::Terrain is, as GetFadeOpacity reads it: its entity and
+// world, and the visual it hangs from. ls::FadingView0Component and
+// FadingView1Component, by FrameKind, start with the opacity.
+inline constexpr size_t VisualEntity = 0x108, VisualWorld = 0x110, VisualParent = 0xc8;
+// ls::DynamicArray's count.
+inline constexpr size_t ArrayCount = 0x0c;
+// ls::TerrainRO: its bounds, ls::Terrain and ls::CullableInstances, which hold
+// its rotation, position and scale. ls::Terrain's ls::TerrainPatches: their
+// place, size and row length, and the terrain's heights, as
+// TerrainPatch::UpdateBound reads them.
+inline constexpr size_t ObjectBounds = 0x40, ObjectTerrain = 0x90, ObjectInstances = 0xe0, InstanceRotation = 0xa8, TerrainPatches = 0x1a0,
+    PatchHeights = 0x30;
 }
 
 namespace Menu::Layout {
@@ -681,6 +712,15 @@ struct Build {
     } Metal4Renderer;
     struct ShadowsSites {
         uintptr_t GetTextureSRV, SetTextureSafe;
+        // ls::ShadowCullStage's vtable entry for its job's kernel, and that
+        // kernel; EntityWorld::GetComponent<CameraComponent const>;
+        // ls::SRWKernelLock's ReadLock and ReadUnlock.
+        uintptr_t CullJobSlot, CullJob, GetCamera, ReadLock, ReadUnlock;
+        // GetComponent for FadingView0Component and FadingView1Component, and for
+        // CullTriggerPlanesComponent, all const.
+        uintptr_t GetFade[2], GetCullTrigger;
+        // The functions called, with their first instruction.
+        struct { uintptr_t address; uint32_t first; } CullingFunctions[7];
     } Shadows;
 };
 
