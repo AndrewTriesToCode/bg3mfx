@@ -15,7 +15,7 @@ It also adds a **Power Mode** option in Options → Gameplay, below Input Mode:
 
 | Mode | Threads at low priority |
 | --- | --- |
-| Normal (default) | None |
+| Improved (default) | None |
 | Low Power | The High job workers |
 | Eco | All job workers, Main, GameThread and the server |
 
@@ -76,7 +76,7 @@ Displayed, Lower City, idle party, M5 Pro, 120 Hz with VSync, Game Mode on,
 
 | Mode | Power | Frame rate | With 12 busy background threads |
 | --- | --: | --: | --: |
-| Normal | 11.8 W | 120 fps | 120 fps, 12.2 W |
+| Improved | 11.8 W | 120 fps | 120 fps, 12.2 W |
 | Low Power | 8.4 W | 120 fps | 80 fps, 7.4 W |
 | Eco | 1.5 W | 56 fps | Not measured |
 
@@ -89,14 +89,14 @@ power of BG3 only:
 | | Power | Frame rate |
 | --- | --: | --: |
 | BG3 without BG3MFX | 18.9 W | Not measured |
-| Normal | 13.2 W | about 94 fps |
+| Improved | 13.2 W | about 94 fps |
 | Low Power | 8.1 W | about 90 fps |
 | Eco | 1.45 W | about 44 fps |
-| Normal, with macOS's own Low Power Mode | 1.03 W | about 41 fps |
+| Improved, with macOS's own Low Power Mode | 1.03 W | about 41 fps |
 
 BG3 without BG3MFX ran with Game Mode off, perhaps at a slightly different spot, so that
 row is a rough comparison. Most of its extra power was in two threads that keep polling:
-the job scheduler (3.94 W) and the server (3.24 W, against 1.11 W in Normal).
+the job scheduler (3.94 W) and the server (3.24 W, against 1.11 W in Improved).
 
 Against CPU Thread Idling at the same settings, a prototype of this job system
 used about 7 to 11% less processor energy per frame. The

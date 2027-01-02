@@ -270,7 +270,7 @@ between them, with a GPU wait at each switch.
 - Recorded functions run on the main thread, in order, until each is shown to be
   safe elsewhere.
 - Workers come from [Power Mode](../../src/features/power-mode/README.md)'s job
-  system: up to four in Normal, fewer in Low Power and Eco.
+  system: up to four in Improved, fewer in Low Power and Eco.
 
 ### 3. Binding and uniforms
 
@@ -879,14 +879,14 @@ switching the mode are left out.
 | Native | BG3 as it ships | BG3, shadow bug fixed | Ours | Ours, energy a frame |
 | --- | --- | --- | --- | --- |
 | Without Power Mode (earlier run) | 41.8 fps | 46.3 fps | 45.9 fps | 330 mJ |
-| Normal | 42.2 fps | 46.7 fps | 45.9 fps | 153 mJ |
+| Improved | 42.2 fps | 46.7 fps | 45.9 fps | 153 mJ |
 | Low Power | 42.0 fps | 46.9 fps | 45.8 fps | 101 mJ |
 | Eco | 36.9 fps | 44.4 fps | 46.1 fps | 38 mJ |
 
 | Half native | BG3 as it ships | BG3, shadow bug fixed | Ours | Ours, energy a frame |
 | --- | --- | --- | --- | --- |
 | Without Power Mode (earlier run) | 81.0 fps | 102.5 fps | 101.4 fps | 204 mJ |
-| Normal | 80.2 fps | 100.7 fps | 101.2 fps | 139 mJ |
+| Improved | 80.2 fps | 100.7 fps | 101.2 fps | 139 mJ |
 | Low Power | 80.9 fps | 97.6 fps | 91.1 fps | 89 mJ |
 | Eco | 36.4 fps | 44.1 fps | 52.2 fps | 32 mJ |
 
@@ -895,7 +895,7 @@ switching the mode are left out.
 - **Eco shows the CPU saving.** The main thread runs at low priority there and limits the frame
   rate. At half native ours is 3.5 ± 0.5 ms a frame faster than fixed BG3. The two copies of
   ours differed by 1.2 ms in Eco, so the size of the gain is rough.
-- **Low Power costs us more than BG3 at half native.** Ours lost 10% against Normal, fixed BG3
+- **Low Power costs us more than BG3 at half native.** Ours lost 10% against Improved, fixed BG3
   3%, which leaves ours 0.73 ± 0.04 ms slower. Shadow lists are encoded in BG3's own High
   workers, which that mode slows. That is the likely cause, not a proven one.
 - **Limits:** one scene, still camera, CPU energy of the game only. The runs without Power Mode

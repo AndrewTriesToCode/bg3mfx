@@ -7,7 +7,7 @@
 namespace BG3MFXPowerMode {
 
 enum Mode : int {
-    Normal = 0,    // every thread at BG3's own priority
+    Improved = 0,    // every thread at BG3's own priority
     LowPower = 1,  // the High workers low
     Eco = 2,       // and the Low workers, Main and BG3's other busy threads
 };

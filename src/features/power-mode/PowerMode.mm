@@ -108,8 +108,8 @@ void capFrame(void *clock, uint64_t used) {
 // The choice is saved.
 constexpr uint16_t modeID = 0x7f11, inputModeID = 0x21;
 NSString *const modePreference = @"BG3MFXPowerMode";
-int chosen = Normal;  // on the menu's thread once installed
-bool validMode(NSInteger mode) { return mode == Normal || mode == LowPower || mode == Eco; }
+int chosen = Improved;  // on the menu's thread once installed
+bool validMode(NSInteger mode) { return mode == Improved || mode == LowPower || mode == Eco; }
 void applyMode(int mode) {
     chosen = mode;
     setThreadMode(static_cast<Mode>(mode));
@@ -141,7 +141,7 @@ void menuBuilt(void *manager) {
         return;
     }
     const struct { Mode mode; ModeText name, description; } items[] = {
-        {Normal, {"h00000000g0000g0000g0000g00000000f032", "Normal"},
+        {Improved, {"h00000000g0000g0000g0000g00000000f032", "Improved"},
          {"h00000000g0000g0000g0000g00000000f033", "The highest frame rate."}},
         {LowPower, {"h00000000g0000g0000g0000g00000000f034", "Low Power"},
          {"h00000000g0000g0000g0000g00000000f035", "Uses less power. The frame rate can drop when the Mac is busy."}},
@@ -228,7 +228,7 @@ BOOL installPowerMode(const BG3MFXFeatureContext &context, NSError **error) {
     });
     if (result == BG3MFXCodePatchResult::NotWritable) return fail(@"Could not make BG3's job system writable.");
     const NSInteger saved = [NSUserDefaults.standardUserDefaults integerForKey:modePreference];
-    applyMode(validMode(saved) ? static_cast<int>(saved) : Normal);
+    applyMode(validMode(saved) ? static_cast<int>(saved) : Improved);
     BG3MFXMenuOnGameplayBuilt(menuBuilt);
     return YES;
 }

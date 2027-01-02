@@ -53,7 +53,7 @@ BG3MFX mods Baldur's Gate 3 on Mac to improve performance and reduce power usage
 
 | Feature | Description |
 | --- | --- |
-| **Power Mode** | Lets idle game threads sleep instead of repeatedly checking for work, and adds a Power Mode choice to Options → Gameplay. **Normal** gives the highest frame rate. **Low Power** uses less power, but the frame rate can drop when your Mac is busy. **Eco** uses the least power, at a much lower frame rate and with longer loading. |
+| **Power Mode** | Lets idle game threads sleep instead of repeatedly checking for work, and adds a Power Mode choice to Options → Gameplay. **Improved** gives the highest frame rate. **Low Power** uses less power, but the frame rate can drop when your Mac is busy. **Eco** uses the least power, at a much lower frame rate and with longer loading. |
 | **Scripting Engine Improvements** | Lets script memory cleanup rest when there is little to clean, and removes two system calls from each protected script call. |
 | **Reduced Locking** | Gives each worker its own share of the frame's draw-constant memory instead of taking a shared lock for every draw. |
 | **Animation Optimizations** | Replaces the game's slowest animation math with optimized versions that give identical results. |
