@@ -295,7 +295,8 @@ inline constexpr size_t SceneReady = 0x08, SceneLock = 0x40, SceneTerrains = 0xb
 inline constexpr uint32_t DrawnIn[] = {0x200, 0x400}; // by FrameKind
 inline constexpr uint32_t CastsSunShadow = 0x1e;      // one for each of the four maps
 // Planes that a cull trigger adds to what the camera sees, as CullStage's kernel
-// reads them: the trigger's entity and world, and the component's switch.
+// reads them: the trigger's entity and world, and the component's switch. The
+// component starts with the planes, inside where n.p + w >= 0.
 inline constexpr size_t FrameCullTrigger = 0x2328, TriggerEntity = 0x20, TriggerWorld = 0x28, TriggerActive = 0x60;
 // ls::Visual, which ls::Terrain is, as GetFadeOpacity reads it: its entity and
 // world, and the visual it hangs from. ls::FadingView0Component and
@@ -303,11 +304,11 @@ inline constexpr size_t FrameCullTrigger = 0x2328, TriggerEntity = 0x20, Trigger
 inline constexpr size_t VisualEntity = 0x108, VisualWorld = 0x110, VisualParent = 0xc8;
 // ls::DynamicArray's count.
 inline constexpr size_t ArrayCount = 0x0c;
-// ls::TerrainRO: its bounds, ls::Terrain and ls::CullableInstances, which hold
-// its rotation, position and scale. ls::Terrain's ls::TerrainPatches: their
+// ls::TerrainRO: its rotation, position and scale, its bounds and its
+// ls::Terrain. ls::Terrain's ls::TerrainPatches: their
 // place, size and row length, and the terrain's heights, as
 // TerrainPatch::UpdateBound reads them.
-inline constexpr size_t ObjectBounds = 0x40, ObjectTerrain = 0x90, ObjectInstances = 0xe0, InstanceRotation = 0xa8, TerrainPatches = 0x1a0,
+inline constexpr size_t ObjectRotation = 0x08, ObjectBounds = 0x40, ObjectTerrain = 0x90, TerrainPatches = 0x1a0,
     PatchHeights = 0x30;
 }
 

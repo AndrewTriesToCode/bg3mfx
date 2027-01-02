@@ -351,7 +351,7 @@ only for a feature that adds options to it.
 
 - `src/features/improved-shadows/ShadowCulling.*`, `ShadowReach.h`: wraps
   `ls::ShadowCullStage`'s job through its vtable entry. Before BG3 culls a sun
-  shadow map it replaces the map's planes by the outline, along the light, of what
+  shadow map it adds to the map's planes the outline, along the light, of what
   the camera can see of the map's box above the terrain. The floor comes from the
   heights of the scene's `ls::Terrain`s, read in the same frame under the scene's
   lock. Terrain that is fading, hidden or throws no shadow does not count, and

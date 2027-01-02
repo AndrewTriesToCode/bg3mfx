@@ -64,10 +64,10 @@ struct Ground {
 };
 static float hills(float x, float z) { return 4 * std::sin(x * .07f) + 3 * std::cos(z * .11f) + (x > 150 ? 6 : 0); }
 static float flat(float, float) { return 0; }
-static bool floorOf(const Scene &s, const BG3MFXTerrain *t, int n, float &floor) {
+static bool floorOf(const Scene &s, const BG3MFXTerrain *t, int n, float &floor, const BG3MFXCullPlane *drawn = nullptr) {
     BG3MFXCorners c;
     BG3MFXFindCorners(s.volume, 12, c);
-    return BG3MFXTerrainFloor(s.volume, 12, c, &s.eye.x, t, n, floor);
+    return BG3MFXTerrainFloor(s.volume, 12, c, &s.eye.x, t, n, drawn, floor);
 }
 
 int main() {
@@ -87,8 +87,9 @@ int main() {
             float floor = 0;
             if (!floorOf(s, &ground.terrain, 1, floor)) continue;
             BG3MFXCullPlane planes[11];
-            const int n = BG3MFXOutlinePlanes(s.volume, s.volume + 6, floor - .5f, .5f, planes);
-            if (!n) continue;
+            std::copy(s.volume, s.volume + 6, planes);
+            const int n = BG3MFXAddOutline(planes, 6, s.volume + 6, floor - .5f, .5f);
+            if (n == 6) continue;
             scenes++;
             tight += n > 11;
             for (int k = 0; k < 6000; k++) { // on the ground, where a floor that is too high shows, and above it
@@ -119,6 +120,18 @@ int main() {
         float floor = 0;
         expect(floorOf(down, &ground.terrain, 1, floor) && std::fabs(floor - 10) < .01f, "flat ground is the floor");
         expect(!floorOf(under, &ground.terrain, 1, floor), "no floor from below the ground");
+        // BG3 draws nothing outside a cull trigger's box: a large one, then one side at a time cutting through the view.
+        const BG3MFXCullPlane box[6] = {{-1, 0, 0, 500}, {1, 0, 0, 500}, {0, -1, 0, 500}, {0, 1, 0, 500}, {0, 0, -1, 500}, {0, 0, 1, 500}};
+        expect(floorOf(down, &ground.terrain, 1, floor, box) && std::fabs(floor - 10) < .01f, "a cull trigger's box around the view changes nothing");
+        const float cuts[6] = {5, -5, 9.5f, -10.5f, 1, 1}; // x up to 5, x from 5, y up to 9.5, y from 10.5, z up to 1, z from -1
+        bool refused = true;
+        for (int side = 0; side < 6; side++) {
+            BG3MFXCullPlane cut[6];
+            std::copy(box, box + 6, cut);
+            cut[side].w = cuts[side];
+            refused &= !floorOf(down, &ground.terrain, 1, floor, cut);
+        }
+        expect(refused, "no floor where terrain in view is outside the box");
         expect(!floorOf(down, nullptr, 0, floor), "no floor without terrain");
         const Ground small(60, 400, {-30, 10, -200}, 0, flat), lower(400, 400, {-200, -20, -200}, 0, flat);
         expect(!floorOf(down, &small.terrain, 1, floor), "no floor where the terrain ends in view");
@@ -131,10 +144,16 @@ int main() {
         const Ground wide(400, 400, {-200, 10, -200}, 0, [](float x, float) { return x > 230 && x < 232 ? -9.f : 0.f; });
         expect(floorOf(down, &wide.terrain, 1, floor) && floor < 1.01f && floor > .99f, "a narrow ditch in view lowers the floor to its bottom");
         BG3MFXCullPlane planes[11];
-        const int n = BG3MFXOutlinePlanes(down.volume, down.volume + 6, 9.5f, .5f, planes);
-        expect(n >= 5 && n <= 11 && !std::memcmp(&planes[n - 2], &down.volume[4], 2 * sizeof *planes), "near and far stay BG3's, in place");
-        BG3MFXCullPlane bad[6] = {};
-        expect(!BG3MFXOutlinePlanes(bad, down.volume + 6, 9.5f, .5f, planes), "a box that is not set yet keeps BG3's planes");
+        // With a camera plane already there, as BG3 adds those that face away from the sun.
+        std::copy(down.volume, down.volume + 7, planes);
+        const int n = BG3MFXAddOutline(planes, 7, down.volume + 6, 9.5f, .5f);
+        expect(n > 7 && n <= 11 && !std::memcmp(planes, down.volume, 7 * sizeof *planes), "BG3's own planes stay, in place");
+        BG3MFXCullPlane full[11];
+        for (int i = 0; i < 11; i++) full[i] = down.volume[i % 7];
+        expect(BG3MFXAddOutline(full, 11, down.volume + 6, 9.5f, .5f) == 11 && BG3MFXAddOutline(full, 10, down.volume + 6, 9.5f, .5f) == 11,
+               "never more planes than BG3's list holds");
+        BG3MFXCullPlane bad[11] = {};
+        expect(BG3MFXAddOutline(bad, 6, down.volume + 6, 9.5f, .5f) == 6, "a box that is not set yet adds nothing");
     }
     std::printf(failures ? "shadow culling: %d failed\n" : "shadow culling: passed\n", failures);
     return failures != 0;

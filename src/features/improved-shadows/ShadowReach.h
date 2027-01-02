@@ -77,10 +77,10 @@ inline void BG3MFXFindCorners(const BG3MFXCullPlane *planes, int n, BG3MFXCorner
 // through a hole in it has crossed the hole at the sheet's height, and what stands
 // in its way there shades a point that is no lower than the floor. That point can
 // be just outside the picture when the hole is at its edge; nothing covers that.
-// False, and no floor: the camera is not above the terrain, or it ends somewhere
-// under the volume.
+// False, and no floor: the camera is not above the terrain, or in view it ends or
+// leaves `drawn`, the planes of what BG3 draws at all (null: everything).
 inline bool BG3MFXFloorOf(const BG3MFXTerrain &t, const BG3MFXCullPlane *volume, int planes, const double low[3], const double high[3],
-                          const float position[3], float &floor) {
+                          const float position[3], const BG3MFXCullPlane *drawn, float &floor) {
     constexpr float Block = 8;
     {
         const float a = position[0] - t.position[0], b = position[2] - t.position[2];
@@ -95,30 +95,40 @@ inline bool BG3MFXFloorOf(const BG3MFXTerrain &t, const BG3MFXCullPlane *volume,
             // How low and high the volume reaches over this block.
             float bottom = -INFINITY, top = INFINITY;
             bool out = false;
+            // The part of the block that the volume can reach: the terrain may end just past it.
+            const float x0 = std::max(x, float(low[0])), x1 = std::min(x + Block, float(high[0]));
+            const float z0 = std::max(z, float(low[2])), z1 = std::min(z + Block, float(high[2]));
             for (int i = 0; i < planes && !out; i++) {
                 const auto &p = volume[i];
-                const float most = std::max(p.x * x, p.x * (x + Block)) + std::max(p.z * z, p.z * (z + Block)) + p.w;
+                const float most = std::max(p.x * x0, p.x * x1) + std::max(p.z * z0, p.z * z1) + p.w;
                 if (p.y > 1e-4f) bottom = std::max(bottom, -most / p.y);
                 else if (p.y < -1e-4f) top = std::min(top, -most / p.y);
                 else out = most < 0;
             }
             if (out || bottom > top) continue;
-            float x0 = INFINITY, z0 = INFINITY, x1 = -INFINITY, z1 = -INFINITY, height = INFINITY;
+            float u0 = INFINITY, v0 = INFINITY, u1 = -INFINITY, v1 = -INFINITY, height = INFINITY;
             for (int c = 0; c < 4; c++) {
-                const float a = x + (c & 1) * Block - t.position[0], b = z + (c >> 1) * Block - t.position[2];
+                const float a = (c & 1 ? x1 : x0) - t.position[0], b = (c >> 1 ? z1 : z0) - t.position[2];
                 const float u = a * t.cosine - b * t.sine, v = a * t.sine + b * t.cosine;
-                x0 = std::min(x0, u), x1 = std::max(x1, u), z0 = std::min(z0, v), z1 = std::max(z1, v);
+                u0 = std::min(u0, u), u1 = std::max(u1, u), v0 = std::min(v0, v), v1 = std::max(v1, v);
             }
-            if (!BG3MFXLowestHeight(t, x0, z0, x1, z1, height)) return false;
+            if (!BG3MFXLowestHeight(t, u0, v0, u1, v1, height)) return false;
             height += t.position[1];
-            if (height <= top) floor = std::min(floor, std::max(height, bottom));
+            if (height > top) continue;
+            // The terrain in view here lies between its lowest point and the volume's top.
+            const float upper = std::max(height, std::min(top, float(high[1])));
+            for (int i = 0; drawn && i < 6; i++) {
+                const auto &p = drawn[i];
+                if (!(std::min(p.x * x0, p.x * x1) + std::min(p.y * height, p.y * upper) + std::min(p.z * z0, p.z * z1) + p.w >= 0)) return false;
+            }
+            floor = std::min(floor, std::max(height, bottom));
         }
     return std::isfinite(floor);
 }
 // The same for all terrains. Each is taken alone: where two meet or lie above
 // each other the camera can see in between. The highest floor counts.
 inline bool BG3MFXTerrainFloor(const BG3MFXCullPlane *volume, int planes, const BG3MFXCorners &corners, const float position[3],
-                               const BG3MFXTerrain *terrains, int count, float &floor) {
+                               const BG3MFXTerrain *terrains, int count, const BG3MFXCullPlane *drawn, float &floor) {
     if (corners.full || corners.count < 4) return false;
     double low[3] = {position[0], position[1], position[2]}, high[3] = {position[0], position[1], position[2]};
     for (int i = 0; i < corners.count; i++)
@@ -127,34 +137,36 @@ inline bool BG3MFXTerrainFloor(const BG3MFXCullPlane *volume, int planes, const 
     bool found = false;
     for (int i = 0; i < count; i++) {
         float one;
-        if (!BG3MFXFloorOf(terrains[i], volume, planes, low, high, position, one)) continue;
+        if (!BG3MFXFloorOf(terrains[i], volume, planes, low, high, position, drawn, one)) continue;
         floor = found ? std::max(floor, one) : one;
         found = true;
     }
     return found;
 }
 
-// BG3's planes for one sun shadow map are its box, in this order: four sides,
-// the near plane (its normal is the way the light travels) and the far one.
-// Replaces the sides by the outline, seen along the light, of the part of the
-// box that is in view (`view`: the camera's six planes) and no lower than
-// `floor`. Returns how many planes `out` has, at most 11, near and far last;
-// 0: keep BG3's. Nothing that can throw a shadow on that part is left out:
-// fewer planes than the outline has edges only keep more.
-inline int BG3MFXOutlinePlanes(const BG3MFXCullPlane box[6], const BG3MFXCullPlane view[6], float floor, float margin,
-                               BG3MFXCullPlane out[11]) {
+// `planes` are BG3's for one sun shadow map: its box, in this order: four sides,
+// the near plane (its normal is the way the light travels) and the far one; then
+// the camera planes that face away from the sun. Adds sides of the outline, seen
+// along the light, of the part of the box that is in view (`view`: the camera's
+// six planes) and no lower than `floor`, longest first, as long as the list has
+// room for 11. Returns the new count. BG3's own planes stay, so this never keeps
+// more than BG3 does, and nothing that can throw a shadow on that part is left
+// out: fewer sides than the outline has only keep more.
+inline int BG3MFXAddOutline(BG3MFXCullPlane planes[11], int had, const BG3MFXCullPlane view[6], float floor, float margin) {
+    constexpr int Room = 11;
+    if (had < 6 || had >= Room) return had;
     BG3MFXCullPlane all[13];
-    std::copy(box, box + 6, all);
+    std::copy(planes, planes + 6, all);
     std::copy(view, view + 6, all + 6);
     all[12] = {0, 1, 0, -floor};
     for (auto &p : all) {
         const float length = std::sqrt(p.x * p.x + p.y * p.y + p.z * p.z);
-        if (!(length > 1e-6f) || !std::isfinite(p.w)) return 0;
+        if (!(length > 1e-6f) || !std::isfinite(p.w)) return had;
         p = {p.x / length, p.y / length, p.z / length, p.w / length};
     }
     BG3MFXCorners corners;
     BG3MFXFindCorners(all, 13, corners);
-    if (corners.full || corners.count < 3) return 0;
+    if (corners.full || corners.count < 3) return had;
     const double light[3] = {all[4].x, all[4].y, all[4].z};
     const int axis = std::fabs(light[0]) < .9 ? 0 : 1;
     double u[3] = {}, v[3];
@@ -181,7 +193,7 @@ inline int BG3MFXOutlinePlanes(const BG3MFXCullPlane box[6], const BG3MFXCullPla
             hull[n++] = p;
         }
     n--; // the first point again
-    if (n < 3) return 0;
+    if (n < 3) return had;
     struct Edge {
         double length;
         BG3MFXCullPlane plane;
@@ -196,11 +208,14 @@ inline int BG3MFXOutlinePlanes(const BG3MFXCullPlane box[6], const BG3MFXCullPla
                           {float(p * u[0] + q * v[0]), float(p * u[1] + q * v[1]), float(p * u[2] + q * v[2]),
                            float(margin - p * a.x - q * a.y)}};
     }
-    if (count < 3) return 0;
+    if (count < 3) return had;
     std::sort(edges, edges + count, [](const Edge &a, const Edge &b) { return a.length > b.length; });
-    count = std::min(count, 9);
-    for (int i = 0; i < count; i++) out[i] = edges[i].plane;
-    out[count++] = box[4];
-    out[count++] = box[5];
-    return count;
+    for (int i = 0; i < count && had < Room; i++) {
+        const BG3MFXCullPlane &p = edges[i].plane;
+        bool useful = true; // not one of the box's own sides again
+        for (int side = 0; side < 4; side++)
+            useful &= all[side].x * p.x + all[side].y * p.y + all[side].z * p.z < .999f || p.w < all[side].w;
+        if (useful) planes[had++] = p;
+    }
+    return had;
 }
