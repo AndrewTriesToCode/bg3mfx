@@ -362,7 +362,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 100 && later.priority() > 4; ++i) { usleep(50000); progress.fetch_add(1); }
         CHECK(later.priority() <= 4);
         CHECK(textures.priority() == texturesNormal && files.priority() == filesNormal && texturesNormal > 4);  // also after a scan
-        setThreadMode(Normal); expect(false, false, false);
+        setThreadMode(Improved); expect(false, false, false);
         CHECK(later.priority() == normal[0]);
         CHECK(pthread_main_np() && qos_class_self() != QOS_CLASS_UNSPECIFIED);  // a thread with a class keeps it
         done = true;

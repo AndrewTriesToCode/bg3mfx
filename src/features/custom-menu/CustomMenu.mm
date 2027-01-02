@@ -1,6 +1,8 @@
 #include "common/native/SupportedBuild.h"
 #import "features/custom-menu/CustomMenu.h"
 #import "features/custom-menu/RenderViewFocus.h"
+#include "features/custom-menu/AspectRatios.h"
+#include "features/custom-menu/ComboSelection.h"
 #import "features/custom-menu/FullscreenFit.h"
 #include "common/Feature.h"
 #import "common/Notice.h"
@@ -87,6 +89,10 @@ BOOL installCustomMenu(const BG3MFXFeatureContext &context, NSError **) {
     slide = context.slide;
     BG3MFXInstallRenderViewFocus();
     BG3MFXInstallFullscreenFit();
+    if (const char *failure = BG3MFXInstallComboSelection(slide))
+        BG3MFXFail([NSString stringWithFormat:@"The Resolution option can be empty after another Aspect Ratio: %s.", failure], nil, nil);
+    if (const char *failure = BG3MFXInstallAspectRatios(slide))
+        BG3MFXFail([NSString stringWithFormat:@"Aspect Ratio lists the native shape several times: %s.", failure], nil, nil);
     return YES;
 }
 bool setSlots(void **table, std::initializer_list<std::pair<size_t, void *>> slots) {
@@ -254,6 +260,7 @@ NSString *BG3MFXMenuComboLabel(void *combo, size_t index) {
 void BG3MFXMenuAppendComboValue(void *combo, int value, const BG3MFXMenuText &name, const BG3MFXMenuText &description) {
     at<void (*)(void *, int, const Text *, const Text *)>(Native().AppendComboValue)(combo, value, &text(name), &text(description));
 }
+void BG3MFXMenuClearCombo(void *combo) { field<uint32_t>(combo, Layout::ComboCount) = 0; }
 void BG3MFXMenuShowComboItemDescriptions(void *combo) { field<uint8_t>(combo, Layout::ComboShowsItemDescriptions) = 1; }
 void BG3MFXMenuComboItemsChanged(void *combo) { notify(combo, Layout::ComboItemsObservers, Layout::ComboItemsObserverCount); }
 int BG3MFXMenuComboSelection(const void *combo) { return field<int32_t>(combo, Layout::ComboSelection); }

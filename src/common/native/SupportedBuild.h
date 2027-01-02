@@ -219,6 +219,14 @@ inline constexpr uintptr_t
 namespace ImprovedDisplay {
 inline constexpr uint32_t CalibrationFirstPhasePatched = 0x52800048;  // mov w8, #2
 }
+// notch-area (src/features/notch-area/): Build::NotchArea has the functions.
+namespace NotchArea::Layout {
+// ui::NoesisUIManager: its view, a Noesis::IView *.
+inline constexpr size_t ManagerView = 0x70;
+// Noesis::View: its IView base (the thunks subtract 0x10) and its content.
+inline constexpr size_t ViewInterface = 0x10;
+inline constexpr size_t ViewContent = 0x20;
+}
 namespace ImprovedDisplay::Layout {
 // GraphicSettings (Temporal Settings): HDR paper white (float, nits), which
 // PostProcessStep_ComputeLUTs applies to the display LUT's output (x / 100).
@@ -299,6 +307,13 @@ inline constexpr size_t SelectionCallback = 0x38;
 inline constexpr size_t SelectionObservers = 0xc0;
 inline constexpr size_t SelectionObserverCount = 0xcc;
 inline constexpr size_t NativeUpscalingType = 0xf7;
+// VideoOptionsManager: the width and height in use (int32), and its displays, each
+// with aspect ratios, each with resolutions (width and height, int32, then the refresh
+// rates). Arrays are a malloc'd pointer, a capacity and a count.
+inline constexpr size_t CurrentWidth = 0x70, CurrentHeight = 0x74;
+inline constexpr size_t Displays = 0x108, DisplayCount = 0x114, DisplayStride = 0x38;
+inline constexpr size_t Ratios = 0x28, RatioCount = 0x34, RatioStride = 0x20;
+inline constexpr size_t Resolutions = 0x10, ResolutionCapacity = 0x18, ResolutionCount = 0x1c, ResolutionStride = 0x18;
 inline constexpr size_t NativeQuality = 0xf8;
 // Upscaling Sharpness (slider 101): the manager's FSR RCAS sharpness (0-1),
 // which SetResolutionUpscaleFSR1 resets to 0.8 whenever the quality changes,
@@ -392,7 +407,10 @@ inline constexpr Island CASRendering{0xb68, 24};
 inline constexpr Island LuaGarbageCollection{0xb80, 24};
 inline constexpr Island LargerTextureCache{0xb98, 24};
 inline constexpr Island ReduceDialogPopIn{0xbb0, 3 * 24};
-inline constexpr Island All[] = {Temporal, Lua, UniformSlices, RenderScale, SSAOBlur, CustomPipelineBundles, ImprovedDisplay, ScriptFixes, CASRendering, LuaGarbageCollection, LargerTextureCache, ReduceDialogPopIn};
+inline constexpr Island NotchArea{0xbf8, 2 * 24};
+inline constexpr Island ComboSelection{0xc28, 24};
+inline constexpr Island AspectRatios{0xc40, 24};
+inline constexpr Island All[] = {Temporal, Lua, UniformSlices, RenderScale, SSAOBlur, CustomPipelineBundles, ImprovedDisplay, ScriptFixes, CASRendering, LuaGarbageCollection, LargerTextureCache, ReduceDialogPopIn, NotchArea, ComboSelection, AspectRatios};
 constexpr bool valid(const Island *ranges, size_t count) {
     for (size_t i=0; i<count; ++i) {
         const Island current = ranges[i];
@@ -429,6 +447,16 @@ struct Build {
         // GameOptionsManager's (the Gameplay tab): its vtable and InitOptions. Its
         // ApplyComboBox ignores ids it does not know.
         uintptr_t GameplayCallbacks, GameplayInit;
+        // gui::VMComboBoxSetting::SetFromUISelectedItem(item): what a drop-down sends
+        // when its selection changes. `mov x3, x1`.
+        uintptr_t SelectFromUI;
+        uint32_t SelectFromUIFirst;
+        // ecl::VideoOptionsManager::AddAspectRatioOptions(this, combo, display): fills
+        // the Aspect Ratio combo, `sub sp, sp, #0x110`; and ComboBoxManager::
+        // AddComboItem<int>(value, STDString const &), which it adds each ratio with.
+        uintptr_t AddAspectRatios;
+        uint32_t AddAspectRatiosFirst;
+        uintptr_t AddComboText;
     } Menu;
     struct TemporalSites {
         uintptr_t PostProcessStageVTable, FSRStepVTable, Settings;
@@ -623,6 +651,21 @@ struct Build {
         uintptr_t CalibrationFirstPhase;
         uint32_t CalibrationFirstPhaseOriginal; // mov w8, #1
     } ImprovedDisplay;
+    // Entry hooks on BG3's UI manager render and Noesis's view update, and the
+    // Noesis calls that move the UI behind the notch below it.
+    struct NotchAreaSites {
+        // ui::NoesisUIManager::Render(this), each frame on the render thread: renders
+        // the view at Layout::ManagerView. `sub sp, sp, #0x40`.
+        uintptr_t ManagerRender;
+        uint32_t ManagerRenderFirst;
+        // Noesis::View::Update(this, double time), each frame for every view on the
+        // thread that may change its tree; it lays the tree out. `sub sp, sp, #0x80`.
+        uintptr_t ViewUpdate;
+        uint32_t ViewUpdateFirst;
+        // Noesis::FrameworkElement::GetName, GetActualHeight, GetMargin, SetMargin,
+        // and Noesis::VisualTreeHelper::GetChildrenCount and GetChild.
+        uintptr_t GetName, GetActualHeight, GetMargin, SetMargin, GetChildrenCount, GetChild;
+    } NotchArea;
     struct Metal4RendererSites {
         // Code of Granite's Metal back end that the renderer's stand-in queue relies
         // on, with the FNV-1a of its bytes: MTLDevice::CreateOrGetCommandBuffer and

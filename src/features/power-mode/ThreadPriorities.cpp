@@ -18,7 +18,7 @@ constexpr uint64_t ScanNanoseconds = 3'000'000'000;
 struct Worker { pthread_t thread; bool high, low; };
 std::mutex lock;  // guards what follows
 std::vector<Worker> workers;
-Mode mode = Normal;
+Mode mode = Improved;
 dispatch_source_t scan;  // runs in Eco only
 
 // Lowering leaves the priority BG3 asked for in the thread's scheduling

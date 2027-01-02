@@ -28,6 +28,11 @@ inline constexpr Build Steam_4_1_1_7854485 = [] {
     b.Menu.ApplyCombo = 0x10328ff30;
     b.Menu.GameplayCallbacks = 0x1087a1640;
     b.Menu.GameplayInit = 0x102fa3bec;
+    b.Menu.SelectFromUI = 0x1028683b4;
+    b.Menu.SelectFromUIFirst = 0xaa0103e3;
+    b.Menu.AddAspectRatios = 0x10329314c;
+    b.Menu.AddAspectRatiosFirst = 0xd10443ff;
+    b.Menu.AddComboText = 0x1023d6d4c;
     b.Temporal.PostProcessStageVTable = 0x10886b5a0;
     b.Temporal.FSRStepVTable = 0x10886c380;
     b.Temporal.Settings = 0x108af4118;
@@ -213,6 +218,16 @@ inline constexpr Build Steam_4_1_1_7854485 = [] {
     Set(b.Metal4Renderer.Granite, {{0x1001659bc, 30, 0x05f8e3d1d652d5c9ull}, {0x100165ca4, 4, 0xe474d1ad77a8ba4dull}, {0x1001655e4, 2, 0xd18ce196d6b35e0cull}, {0x100161c04, 8, 0xecd0ac92b301cac8ull}});
     b.Shadows.GetTextureSRV = 0x1064410cc;
     b.Shadows.SetTextureSafe = 0x10642c5c0;
+    b.NotchArea.ManagerRender = 0x1038b3128;
+    b.NotchArea.ManagerRenderFirst = 0xd10103ff;
+    b.NotchArea.ViewUpdate = 0x10777cc70;
+    b.NotchArea.ViewUpdateFirst = 0xd10203ff;
+    b.NotchArea.GetName = 0x1004d843c;
+    b.NotchArea.GetActualHeight = 0x1004d7a00;
+    b.NotchArea.GetMargin = 0x1004d7fe8;
+    b.NotchArea.SetMargin = 0x1004d7ff8;
+    b.NotchArea.GetChildrenCount = 0x100607ea8;
+    b.NotchArea.GetChild = 0x100607eb4;
     return b;
 }();
 }

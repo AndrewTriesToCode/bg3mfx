@@ -208,10 +208,16 @@ only for a feature that adds options to it.
   (tick boxes, sliders and combos). It
   patches the Video and Gameplay options managers' Init, and the Video one's
   ApplyCombo, at activation, after those features have installed.
-- `src/features/custom-menu/FullscreenFit.*`: part of custom-menu: after
-  macOS's full-screen transition, moves BG3's Borderless window, left as tall
-  as the whole screen with its bottom off screen on a notched display, to the
-  frame below the notch.
+- `src/features/custom-menu/FullscreenFit.*`: part of custom-menu: gives BG3's
+  Borderless (macOS full screen) window a frame below the notch, where its
+  bottom was off screen, with the shape of the chosen resolution, which was
+  stretched; the rest is black. Keeps the cursor inside that frame, and out
+  of the black above notch-area's 16:10 picture.
+- `src/features/custom-menu/ComboSelection.*`: part of custom-menu: keeps
+  BG3's choice in an options drop-down whose list is filled anew (Resolution
+  after another Aspect Ratio), which the UI otherwise cleared.
+- `src/features/custom-menu/AspectRatios.*`: part of custom-menu: merges the
+  Aspect Ratio option's ratios of the display's native shape into one, "Native".
 - `src/common/ScreenTiming.*`: the game window's screen timing from
   `NSScreen` (shortest and longest intervals, step), read on the main thread
   and copied for any thread; used by the renderer and max-frame-rate.
@@ -267,6 +273,14 @@ only for a feature that adds options to it.
   The renderer reads the choices through `BG3MFXRendererUseMetalFX`.
 - `src/features/metal-hud/MetalHUD.mm`: the metal-hud feature (requires
   custom-menu): adds the Show Metal HUD checkbox.
+- `src/features/notch-area/NotchArea.mm`: the notch-area feature (requires
+  custom-menu): on a MacBook's own display, Borderless and Fullscreen get a window over
+  the whole screen instead of macOS full screen: over the strip beside the notch for a
+  resolution with the shape of the panel, with black there for 16:10. Entry hooks on
+  `ui::NoesisUIManager::Render` and `Noesis::View::Update` move the UI that the notch
+  would hide, listed in `CoveredElements.h`, below it.
+- `src/features/notch-area/GameSpace.*`: part of notch-area: gives that window a Mission
+  Control space of its own, that of a black window in native full screen behind it.
 - `src/features/max-frame-rate/MaxFrameRate.mm`: the max-frame-rate feature (requires
   custom-menu and metal4-renderer): a Snap to Native FPS checkbox between Max
   Frame Rate's tick box (0x53) and slider (0x54), following the tick box.

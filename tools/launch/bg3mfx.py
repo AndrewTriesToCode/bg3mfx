@@ -54,6 +54,7 @@ FEATURES = (
     "reduce-dialog-pop-in",
     "animation-optimizations",
     "improved-display",
+    "notch-area",
 )
 
 
