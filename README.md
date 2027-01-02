@@ -35,7 +35,7 @@ BG3MFX mods Baldur's Gate 3 on Mac to improve performance and reduce power usage
 
 | Feature | Description |
 | --- | --- |
-| **Metal 4 Renderer** | Draws the game with Metal 4 instead of Metal 3, spreading work that the game does on one processor core over several. The picture stays the game's own. MetalFX, Improved Shadows, Improved Display, Ambient Occlusion Blur Fix and Snap to Native FPS need it. |
+| **Metal 4 Renderer** | Complete replacement of the game's Metal 3 rendering engine with a Metal 4 engine, bringing parallel command encoding and other improvements. Meshes better with MetalFX features, which in prior versions bridged the game's Metal 3 to BG3MFX's Metal 4 MetalFX. The picture stays the game's own. MetalFX, Improved Shadows, Improved Display, Ambient Occlusion Blur Fix and Snap to Native FPS need it. |
 | **MetalFX Frame Generation** | Creates extra frames for smoother motion. Requires VSync set to Double or Triple Buffering. |
 | **MetalFX Spatial Upscaling** | Upscales a smaller rendered image to the final game resolution. |
 | **MetalFX Temporal Upscaling** | Builds an upscaled image from current and earlier frames; better quality than spatial. |
@@ -53,7 +53,7 @@ BG3MFX mods Baldur's Gate 3 on Mac to improve performance and reduce power usage
 
 | Feature | Description |
 | --- | --- |
-| **Power Mode** | Lets idle game threads sleep instead of repeatedly checking for work, and adds a Power Mode choice to Options → Gameplay. **Improved** gives the highest frame rate. **Low Power** uses less power, but the frame rate can drop when your Mac is busy. **Eco** uses the least power, at a much lower frame rate and with longer loading. |
+| **Power Mode** | Choose Improved, Low Power or Eco in Options → Gameplay. In every mode, idle game threads sleep instead of repeatedly checking for work. **Improved** gives the highest frame rate. **Low Power** uses less power, but the frame rate can drop when your Mac is busy. **Eco** uses way less power for about half the frame rate, with longer loading. Pairs well with MetalFX Frame Generation. |
 | **Scripting Engine Improvements** | Lets script memory cleanup rest when there is little to clean, and removes two system calls from each protected script call. |
 | **Reduced Locking** | Gives each worker its own share of the frame's draw-constant memory instead of taking a shared lock for every draw. |
 | **Animation Optimizations** | Replaces the game's slowest animation math with optimized versions that give identical results. |
@@ -64,12 +64,12 @@ BG3MFX mods Baldur's Gate 3 on Mac to improve performance and reduce power usage
 | --- | --- |
 | **Metal HUD** | Shows Apple's on-screen performance overlay. |
 | **Snap to Native FPS** | Keeps Max Frame Rate on rates your display shows evenly, such as 120, 80, 60, 48, 40 and 30 on ProMotion, and paces frames to it. |
-| **Notch Area** | On MacBooks with a notch, lets the game use the whole screen, including the strip beside the notch, and moves the game's menus and other UI out from behind it. Pick **Native** under **Aspect Ratio** in Options → Video. Other shapes such as 16:10 stay below the notch. |
+| **Notch Area** | On MacBooks with a notch, the picture can fill the screen beside the notch, and the game's menus move out from behind it. Pick **Native** under **Aspect Ratio** in Options → Video. Other shapes such as 16:10 stay below the notch. |
 | **Video Options Menu Fix** | Fixes base game bugs that can make the video menu unresponsive in fullscreen, or leave **Resolution** empty after you change **Aspect Ratio**. |
 | **Borderless Refresh Rate Fix** | Fixes a base game bug that limits a borderless window to the refresh rate chosen for fullscreen. Part of the Metal 4 Renderer. |
 | **Borderless Notch Fix** | Fixes a base game bug that starts borderless mode on a MacBook with a notch with the bottom of the picture off screen until the resolution is changed, and one that stretches the picture in borderless mode. |
 | **Character Creation Crash Fix** | Fixes a base game bug that can freeze or crash the game when entering character creation at certain screen resolutions. Part of the Metal 4 Renderer. |
-| **Script Fixes** | Fixes bugs in 95 of the game's own script files, 90 of them for NPC behavior, and speeds up three often-used spell checks. It changes gameplay: for example, enemies can now use weapon actions such as Topple, so expect tougher fights. Files that another mod replaces are left alone. See the [full list of fixes](src/features/script-fixes/README.md). |
+| **Script Fixes** | Corrects 95 of the game's own script files, 90 of them for NPC behavior, and speeds up three often-used spell checks. It changes gameplay: for example, enemies can now use weapon actions such as Topple, so expect tougher fights. Files that another mod replaces are left alone. See the [full list of fixes](src/features/script-fixes/README.md). |
 
 ## How it works
 
