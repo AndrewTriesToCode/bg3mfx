@@ -10,9 +10,12 @@
 // builds/<version>.h. Everything else here (object layouts, our own patch
 // words, island reservations) is shared by every supported build: move a
 // value into Build when a build needs a different one.
+// GOG ships its own executable of the same version (its sha256 is that of
+// "Baldur's Gate 3 GOG", the game; CFBundleExecutable is a small spawner).
 #define BG3MFX_SUPPORTED_BUILDS(X) \
     X("4.1.1.7854485", "043b073a3586bbf806da0dc2bee53a582f8c18306dedbba1221a14eef836cd59", "C3C09FA4-EDA7-31AB-9165-9EFD0288CBB6") \
-    X("4.1.1.7631656", "d81e0420d9158e6e58c55af62e8490366768d7376a92868d3bf55d05d561519b", "3B6F6492-114E-3EA2-BC64-DFDDBD361434")
+    X("4.1.1.7631656", "d81e0420d9158e6e58c55af62e8490366768d7376a92868d3bf55d05d561519b", "3B6F6492-114E-3EA2-BC64-DFDDBD361434") \
+    X("4.1.1.7854485 (GOG)", "bca78cecf302fd1613e50f65d61a3368324c7714aebe5ae5a3a47a43f5490bba", "437713F5-D9C7-3DB5-B9D0-D5A2FDF13FBA")
 // "4.1.1.7854485, 4.1.1.7631656": every supported version, for messages.
 #define BG3MFX_SUPPORTED_VERSION_ITEM(version, sha256, uuid) ", " version
 #define BG3MFX_SUPPORTED_VERSIONS (&(BG3MFX_SUPPORTED_BUILDS(BG3MFX_SUPPORTED_VERSION_ITEM))[2])
@@ -694,12 +697,13 @@ template <class T, size_t N> constexpr void Set(T (&out)[N], std::initializer_li
 }
 }
 
+#include "common/native/builds/4.1.1.7854485-gog.h"
 #include "common/native/builds/4.1.1.7854485.h"
 #include "common/native/builds/4.1.1.7631656.h"
 
 namespace BG3MFXBuild {
 // Every supported build, in BG3MFX_SUPPORTED_BUILDS's order.
-inline constexpr const Build *Builds[] = {&Steam_4_1_1_7854485, &Steam_4_1_1_7631656};
+inline constexpr const Build *Builds[] = {&Steam_4_1_1_7854485, &Steam_4_1_1_7631656, &GOG_4_1_1_7854485};
 inline constexpr size_t BuildCount = sizeof Builds / sizeof Builds[0];
 
 namespace Detail {

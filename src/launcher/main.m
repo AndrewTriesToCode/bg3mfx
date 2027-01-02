@@ -1,5 +1,8 @@
 // bg3mfx: starts Steam's Baldur's Gate 3 with the BG3MFX runtime.
 //
+// GOG's copy is started directly instead: its CFBundleExecutable only spawns
+// the game, "Baldur's Gate 3 GOG", and it doesn't need Steam.
+//
 // The game is never modified. The launcher finds the Steam copy, checks that
 // it is the build the runtime was validated against, and starts it through
 // LaunchServices with the runtime injected (DYLD_INSERT_LIBRARIES), so BG3
@@ -8,8 +11,11 @@
 #import <AppKit/AppKit.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#include <fcntl.h>
 #include <mach-o/dyld.h>
+#include <spawn.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 #include "common/native/SupportedBuild.h"
 
@@ -90,10 +96,23 @@ static NSString *gameBundleID(NSString *app) {
     return [NSDictionary dictionaryWithContentsOfFile:[app stringByAppendingPathComponent:@"Contents/Info.plist"]][@"CFBundleIdentifier"];
 }
 
+static NSString *bundleExecutable(NSString *app) {
+    NSString *name = [NSDictionary dictionaryWithContentsOfFile:[app stringByAppendingPathComponent:@"Contents/Info.plist"]][@"CFBundleExecutable"];
+    if (!name.length || ![name.lastPathComponent isEqualToString:name]) return nil;
+    return [[app stringByAppendingPathComponent:@"Contents/MacOS"] stringByAppendingPathComponent:name];
+}
+
+// GOG's game executable, beside the spawner that CFBundleExecutable names.
+static NSString *gogExecutable(NSString *app) {
+    NSString *game = [bundleExecutable(app) stringByAppendingString:@" GOG"];
+    return game && [NSFileManager.defaultManager fileExistsAtPath:game] ? game : nil;
+}
+
 static GameStore storeOf(NSString *app) {
     NSFileManager *files = NSFileManager.defaultManager;
     if ([files fileExistsAtPath:[app stringByAppendingPathComponent:@"Contents/_MASReceipt/receipt"]]) return GameStoreAppStore;
     if ([app.stringByStandardizingPath containsString:@"/steamapps/common/"]) return GameStoreSteam;
+    if (gogExecutable(app)) return GameStoreGOG;
     for (NSString *name in [files contentsOfDirectoryAtPath:app.stringByDeletingLastPathComponent error:nil])
         if ([name hasPrefix:@"goggame-"]) return GameStoreGOG;
     for (NSString *name in [files contentsOfDirectoryAtPath:[app stringByAppendingPathComponent:@"Contents/Resources"] error:nil])
@@ -109,6 +128,8 @@ static NSString *findGame(void) {
         NSString *app = [library stringByAppendingPathComponent:@"steamapps/common/Baldurs Gate 3/Baldur's Gate 3.app"];
         if ([gameBundleID(app) isEqualToString:GameBundleID]) return app;
     }
+    NSString *gog = @"/Applications/Baldur's Gate 3.app";
+    if ([gameBundleID(gog) isEqualToString:GameBundleID] && storeOf(gog) == GameStoreGOG) return gog;
     return nil;
 }
 
@@ -148,9 +169,7 @@ static NSString *sha256(NSString *path) {
 }
 
 static NSString *gameExecutable(NSString *app) {
-    NSString *name = [NSDictionary dictionaryWithContentsOfFile:[app stringByAppendingPathComponent:@"Contents/Info.plist"]][@"CFBundleExecutable"];
-    if (!name.length || ![name.lastPathComponent isEqualToString:name]) return nil;
-    return [[app stringByAppendingPathComponent:@"Contents/MacOS"] stringByAppendingPathComponent:name];
+    return storeOf(app) == GameStoreGOG ? gogExecutable(app) : bundleExecutable(app);
 }
 
 static NSString *gameVersion(NSString *app) {
@@ -187,6 +206,51 @@ static BOOL ensureSteam(BOOL dryRun) {
     return YES;
 }
 
+// Starts `path` in its own session, so closing the terminal doesn't end the
+// game, with its output in `log`. Returns 0 or an errno.
+static int spawnDetached(const char *path, char *const argv[], char *const envp[], const char *log) {
+    posix_spawnattr_t attributes;
+    posix_spawn_file_actions_t actions;
+    int error = posix_spawnattr_init(&attributes);
+    if (error) return error;
+    if ((error = posix_spawn_file_actions_init(&actions))) { posix_spawnattr_destroy(&attributes); return error; }
+    pid_t pid = 0;
+    if (!(error = posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSID)) &&
+        !(error = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0)) &&
+        !(error = posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, log, O_WRONLY | O_CREAT | O_TRUNC, 0644)) &&
+        !(error = posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO)))
+        error = posix_spawn(&pid, path, &actions, &attributes, argv, envp);
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attributes);
+    return error;
+}
+
+// GOG's spawner would load the runtime itself and be refused as an unknown
+// build, so the game it spawns is started in its place.
+static int startGOG(NSString *executable, NSDictionary<NSString *, NSString *> *extra, NSArray<NSString *> *arguments) {
+    NSMutableDictionary<NSString *, NSString *> *environment = [NSProcessInfo.processInfo.environment mutableCopy];
+    [environment removeObjectForKey:@"__CFBundleIdentifier"]; // the terminal's, or this app's
+    [environment addEntriesFromDictionary:extra];
+    char **argv = calloc(arguments.count + 2, sizeof *argv), **envp = calloc(environment.count + 1, sizeof *envp);
+    if (!argv || !envp) { free(argv); free(envp); return 1; }
+    size_t n = 0;
+    argv[n++] = strdup(executable.fileSystemRepresentation);
+    for (NSString *argument in arguments) argv[n++] = strdup(argument.UTF8String);
+    n = 0;
+    for (NSString *key in environment) envp[n++] = strdup([NSString stringWithFormat:@"%@=%@", key, environment[key]].UTF8String);
+    NSString *log = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Logs/BG3MFX.log"];
+    int error = spawnDetached(executable.fileSystemRepresentation, argv, envp, log.fileSystemRepresentation);
+    for (char **item = argv; *item; ++item) free(*item);
+    for (char **item = envp; *item; ++item) free(*item);
+    free(argv); free(envp);
+    if (error) {
+        tell(@"Baldur's Gate 3 couldn't be started.", @(strerror(error)), nil);
+        return 1;
+    }
+    say(@"Launching Baldur's Gate 3 (GOG) with bg3mfx " BG3MFX_VERSION ". Game output: ~/Library/Logs/BG3MFX.log");
+    return 0;
+}
+
 #pragma mark - Commands
 
 static int launch(NSString *appOverride, BOOL dryRun) {
@@ -200,14 +264,12 @@ static int launch(NSString *appOverride, BOOL dryRun) {
         tell(@"That isn't Baldur's Gate 3.", app, nil); return 1;
     }
     GameStore store = storeOf(app);
-    if (store == GameStoreAppStore || store == GameStoreGOG) {
-        NSString *which = store == GameStoreAppStore ? @"Mac App Store" : @"GOG";
-        NSString *why = store == GameStoreAppStore
-            ? @"macOS doesn't allow add-ons to be loaded into App Store apps."
-            : @"Only the Steam version is supported for now.";
-        tell([NSString stringWithFormat:@"The %@ version of Baldur's Gate 3 isn't supported.", which], why, nil);
+    if (store == GameStoreAppStore) {
+        tell(@"The Mac App Store version of Baldur's Gate 3 isn't supported.",
+             @"macOS doesn't allow add-ons to be loaded into App Store apps.", nil);
         return 1;
     }
+    BOOL gog = store == GameStoreGOG;
     NSString *executable = gameExecutable(app);
     NSString *testSHA256 = dryRun ? NSProcessInfo.processInfo.environment[@"BG3MFX_TEST_SUPPORTED_SHA256"] : nil;
     NSArray<NSString *> *expected = testSHA256 ? @[testSHA256] : supportedSHA256s();
@@ -218,10 +280,13 @@ static int launch(NSString *appOverride, BOOL dryRun) {
             @"This copy is version %@. BG3MFX %s supports versions %@. A game update usually needs a BG3MFX update.",
             gameVersion(app), BG3MFX_VERSION, supportedVersions()];
         if (appMode) {
-            if (tell(@"This version of Baldur's Gate 3 isn't supported yet.", detail, @[@"Play Without MetalFX", @"Cancel"]) == 0 && !dryRun)
-                playWithoutMetalFX();
+            if (tell(@"This version of Baldur's Gate 3 isn't supported yet.", detail, @[@"Play Without MetalFX", @"Cancel"]) == 0 && !dryRun) {
+                if (gog) [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:app]];
+                else playWithoutMetalFX();
+            }
         } else tell(@"This version of Baldur's Gate 3 isn't supported yet.",
-                    [detail stringByAppendingString:@"\nStart the game from Steam to play without MetalFX."], nil);
+                    [detail stringByAppendingString:gog ? @"\nStart the game as usual to play without MetalFX."
+                                                            : @"\nStart the game from Steam to play without MetalFX."], nil);
         return 1;
     }
     NSString *runtime = runtimePath();
@@ -233,7 +298,7 @@ static int launch(NSString *appOverride, BOOL dryRun) {
         tell(@"Baldur's Gate 3 is already running.", @"Quit the game, then start it with BG3MFX.", nil);
         return 1;
     }
-    if (!ensureSteam(dryRun)) return 1;
+    if (!gog && !ensureSteam(dryRun)) return 1;
 
     // Metal loads its HUD only when MTL_HUD_ENABLED is set at launch, so the
     // Show Metal HUD checkbox can toggle it in-game. Start hidden unless the
@@ -242,8 +307,6 @@ static int launch(NSString *appOverride, BOOL dryRun) {
     NSMutableDictionary *environment = [@{
         @"DYLD_INSERT_LIBRARIES": runtime,
         @"BG3MFX_ENABLE": @"1",
-        @"SteamAppId": SteamAppID,
-        @"SteamGameId": SteamAppID,
         @"MTL_HUD_ENABLED": @"1",
         // BG3 reads numbers with the C library, so a decimal comma (Russian and
         // other numeric locales, which a terminal's LANG can pass on) breaks its
@@ -252,6 +315,7 @@ static int launch(NSString *appOverride, BOOL dryRun) {
         @"LC_NUMERIC": @"C",
     } mutableCopy];
     if (![hud isKindOfClass:NSNumber.class] || !hud.boolValue) environment[@"MTL_HUD_HIDDEN"] = @"1";
+    if (!gog) { environment[@"SteamAppId"] = SteamAppID; environment[@"SteamGameId"] = SteamAppID; }
     // The runtime enables nothing by default; players get every feature. Set a
     // variable to 0 to turn that feature off.
     for (NSString *key in @[@"BG3MFX_FEATURE_METAL_HUD", @"BG3MFX_FEATURE_METALFX",
@@ -272,6 +336,7 @@ static int launch(NSString *appOverride, BOOL dryRun) {
         say(@"Dry run: the game was not started.");
         return 0;
     }
+    if (gog) return startGOG(executable, environment, arguments);
     NSWorkspaceOpenConfiguration *configuration = [NSWorkspaceOpenConfiguration configuration];
     configuration.environment = environment;
     configuration.arguments = arguments;
@@ -375,7 +440,7 @@ static void offerApp(void) {
 }
 
 static void usage(void) {
-    printf("bg3mfx %s: MetalFX upscaling and frame generation for Baldur's Gate 3 (Steam)\n\n"
+    printf("bg3mfx %s: MetalFX upscaling and frame generation for Baldur's Gate 3 (Steam and GOG)\n\n"
            "Usage:\n"
            "  bg3mfx                 Start Baldur's Gate 3 with MetalFX\n"
            "  bg3mfx install-app     Add \"BG3MFX\" to ~/Applications\n"
@@ -383,7 +448,7 @@ static void usage(void) {
            "Options:\n"
            "  --game PATH            Use this Baldur's Gate 3.app\n"
            "  --dry-run              Check everything, but don't start the game\n\n"
-           "Steam must be running (bg3mfx starts it if needed). Choose MetalFX options in\n"
+           "The Steam version needs Steam running (bg3mfx starts it if needed). Choose MetalFX options in\n"
            "the game under Options > Video. Supported game versions: %s.\n",
            BG3MFX_VERSION, BG3MFX_SUPPORTED_VERSIONS);
 }
